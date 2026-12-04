@@ -22,8 +22,10 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 		fmt.Fprintf(os.Stderr, "→ GraphQL (%d chars)\n", len(query))
 	}
 
-	// Use doRequest with absolute URL (bypasses repo path prefix)
-	resp, err := c.doRequest(ctx, "POST", graphqlURL, body)
+	// Queries are reads sent as POST: retried like GETs and allowed under
+	// --dry-run. Mutations are writes and are neither retried nor sent in dry-run.
+	mutation := isMutation(query)
+	resp, err := c.send(ctx, "POST", graphqlURL, body, !mutation, mutation)
 	if err != nil {
 		return nil, err
 	}
@@ -32,9 +34,12 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 	var result struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
-			Message string   `json:"message"`
-			Type    string   `json:"type"`
-			Path    []string `json:"path"`
+			Message    string   `json:"message"`
+			Type       string   `json:"type"`
+			Path       []string `json:"path"`
+			Extensions struct {
+				Code string `json:"code"`
+			} `json:"extensions"`
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(resp, &result); err != nil {
@@ -47,12 +52,29 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 		if p := result.Errors[0].Path; len(p) > 0 {
 			msg = fmt.Sprintf("%s (at %s)", msg, strings.Join(p, "."))
 		}
-		return nil, &APIError{StatusCode: 200, Message: msg}
+		kind := result.Errors[0].Type
+		if kind == "" {
+			kind = result.Errors[0].Extensions.Code
+		}
+		return nil, &APIError{StatusCode: 200, Message: msg, GraphQLType: kind}
 	}
 	if len(result.Data) == 0 || string(result.Data) == "null" {
 		return nil, fmt.Errorf("graphql: empty data with no errors (response: %s)", truncate(string(resp), 200))
 	}
 	return result.Data, nil
+}
+
+// isMutation reports whether a GraphQL document's operation is a mutation,
+// ignoring leading whitespace and # comments.
+func isMutation(doc string) bool {
+	for _, line := range strings.Split(doc, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		return strings.HasPrefix(line, "mutation")
+	}
+	return false
 }
 
 func truncate(s string, n int) string {

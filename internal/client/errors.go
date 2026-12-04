@@ -27,6 +27,10 @@ type APIError struct {
 	Message    string
 	Errors     []ValidationError
 
+	// GraphQLType is the errors[].type (or extensions.code) of a GraphQL
+	// failure; GraphQL returns HTTP 200, so this drives the exit code.
+	GraphQLType string
+
 	// Kind classifies non-transport errors raised before/around a request.
 	// Empty for ordinary GitHub API failures. Currently: "write_locked".
 	Kind   string
@@ -81,6 +85,34 @@ func validationDetail(v ValidationError) string {
 // ExitCode returns the process exit code.
 // ExitCode delegates to the fleet-canonical table (auth=2, validation=3,
 // not_found=4, rate_limited=5, write_locked=6, async_timeout=7, else 1).
+//
+// GitHub-specific refinements: REST 422/409 are validation failures (3), and
+// GraphQL errors (HTTP 200) are mapped from their error type.
 func (e *APIError) ExitCode() int {
+	if e.Kind == "" {
+		switch e.StatusCode {
+		case 422, 409:
+			return 3
+		case 200:
+			if code := graphQLExitCode(e.GraphQLType); code != 0 {
+				return code
+			}
+		}
+	}
 	return cierrors.ExitCodeFor(e.StatusCode, e.Kind)
+}
+
+func graphQLExitCode(t string) int {
+	switch strings.ToUpper(t) {
+	case "NOT_FOUND":
+		return 4
+	case "FORBIDDEN", "UNAUTHORIZED", "INSUFFICIENT_SCOPES":
+		return 2
+	case "RATE_LIMITED", "RATE_LIMIT":
+		return 5
+	case "UNPROCESSABLE", "INVALID", "VALIDATION", "BAD_REQUEST", "BAD_USER_INPUT",
+		"UNDEFINEDFIELD", "VARIABLEMISMATCH", "ARGUMENTLITERALSINCOMPATIBLE", "MISSINGREQUIREDARGUMENTS":
+		return 3
+	}
+	return 0
 }

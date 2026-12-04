@@ -20,8 +20,13 @@ func init() {
 var overviewCmd = &cobra.Command{
 	Use:   "overview",
 	Short: "Project health snapshot (parallel fetch)",
-	Long: `Parallel fetch of: open issues by label, milestones progress,
-blocked items, must-do backlog count.
+	Long: `Parallel fetch of a few repo-level numbers (REST, current repo only):
+  open_issues_sample  size of the first page of open issues (at most 1, NOT a total)
+  must_do_count       open issues labelled "must-do" (0 if the label does not exist; max 100)
+  open_bugs           open issues labelled "type:bug" (0 if the label does not exist; max 100)
+  milestones          up to 10 open milestones with progress ([] when none)
+A failed sub-request is reported as <name>_error instead of being dropped.
+It does not read the project board (no blocked items, no board status).
 
 Examples:
   gx overview
@@ -90,7 +95,7 @@ Examples:
 				DueOn        string `json:"due_on"`
 			}
 			json.Unmarshal(data, &milestones)
-			var ms []map[string]any
+			ms := []map[string]any{}
 			for _, m := range milestones {
 				total := m.OpenIssues + m.ClosedIssues
 				pct := 0
@@ -114,6 +119,9 @@ Examples:
 			defer wg.Done()
 			data, err := c.Get(context.Background(), "issues", url.Values{"state": {"open"}, "labels": {"type:bug"}, "per_page": {"100"}})
 			if err != nil {
+				mu.Lock()
+				result["open_bugs_error"] = err.Error()
+				mu.Unlock()
 				return
 			}
 			var issues []json.RawMessage

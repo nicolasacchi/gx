@@ -49,6 +49,9 @@ func SetVersion(v string) {
 func Execute() error {
 	err := rootCmd.Execute()
 	if err != nil {
+		if errors.Is(err, client.ErrDryRun) {
+			return nil // intended mutation already printed; --dry-run exits 0
+		}
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) {
 			output.PrintError(apiErr.Error(), apiErr.StatusCode)
@@ -63,7 +66,9 @@ func getClient(cmd *cobra.Command) (*client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return client.New(creds.Token, creds.Owner, creds.Repo, verboseFlag), nil
+	c := client.New(creds.Token, creds.Owner, creds.Repo, verboseFlag)
+	c.SetDryRun(dryRunFlag)
+	return c, nil
 }
 
 func isJSONMode() bool {

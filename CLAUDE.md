@@ -27,7 +27,7 @@ Resolution order (first non-empty wins):
 | `--verbose` | false | Print requests to stderr |
 | `--quiet` | false | Suppress non-error output |
 | `--yes` / `--confirm` | false | Confirm destructive operations (`bulk close/edit`, `comments delete`) |
-| `--dry-run` | false | Print the intended mutation and exit without sending |
+| `--dry-run` | false | Enforced in the client for EVERY write (REST POST/PATCH/PUT/DELETE, GraphQL mutations): prints the intended mutation to stderr and exits 0 without sending. Reads (GET, GraphQL queries) still run. A command with several mutations stops at, and shows, the first one |
 
 ## Commands
 
@@ -166,13 +166,13 @@ gx open 123
 |------|---------|
 | 0 | Success |
 | 1 | API/network error |
-| 2 | Auth error (401/403) |
-| 3 | Validation (400) |
-| 4 | Not found (404) |
-| 5 | Rate limited (429) |
+| 2 | Auth error (401/403, GraphQL FORBIDDEN/UNAUTHORIZED) |
+| 3 | Validation (400, REST 422/409, GraphQL validation-type errors) |
+| 4 | Not found (404, GraphQL NOT_FOUND) |
+| 5 | Rate limited (429, GraphQL RATE_LIMITED) |
 | 6 | Write refused — confirmation required (`write_locked`); re-run with `--yes` |
 
-Fleet-canonical table (`clicore/cierrors.ExitCodeFor`). Auth was `3` before v1.0.0-6 (2c24f5e), now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
+Fleet-canonical table (`clicore/cierrors.ExitCodeFor`), refined locally in `APIError.ExitCode` for 422/409 and GraphQL error types (GraphQL answers HTTP 200). Auth was `3` before v1.0.0-6 (2c24f5e), now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
 
 ## Architecture
 
@@ -201,8 +201,8 @@ GraphQL helpers for node ID resolution:
 - `getProjectFields()` → all fields with IDs and options
 - `resolveOptionID(fieldName, optionName)` → auto-resolve both IDs
 
-**Retries:** `doRequest` retries rate limits (429, or 403 with `Retry-After`) for any method
-and transient 5xx for non-POST methods, honoring `Retry-After`/`X-RateLimit-Reset` then
+**Retries:** `send` (the single HTTP chokepoint) retries rate limits (429, or 403 with `Retry-After`) for any method;
+network errors and 5xx only for idempotent methods (GET/HEAD/PUT/DELETE/OPTIONS) and GraphQL *queries* (read-only POSTs) — never POST/PATCH writes or GraphQL mutations; honoring `Retry-After`/`X-RateLimit-Reset` then
 exponential backoff, capped at `maxRetries`/`maxBackoff`. A bare 403 (auth / hint-less
 secondary limit) is **not** retried — hammering a secondary limit only extends the block.
 
