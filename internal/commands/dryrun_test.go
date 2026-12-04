@@ -1,9 +1,11 @@
 package commands
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -41,7 +43,11 @@ func newRecordingServer(t *testing.T) *dryRunRecorder {
 			strings.Contains(q, "mutation ") || strings.Contains(q, "mutation{") {
 			rec.add("GraphQL " + q)
 		}
-		io.WriteString(w, `{"data":{"repository":{"id":"X","issue":{"id":"X"}},"organization":{"projectV2":{"id":"X"}},"node":{"projectItems":{"nodes":[]}}}}`)
+		io.WriteString(w, `{"data":{"repository":{"id":"X","issue":{"id":"X","title":"t"},"defaultBranchRef":{"target":{"oid":"abc"}}},`+
+			`"organization":{"projectV2":{"id":"X","fields":{"nodes":[`+
+			`{"id":"F1","name":"Status","dataType":"SINGLE_SELECT","options":[{"id":"O1","name":"x"}]},`+
+			`{"id":"F2","name":"x","dataType":"SINGLE_SELECT","options":[{"id":"O1","name":"x"}]}]}}},`+
+			`"node":{"projectItems":{"nodes":[{"id":"I1","project":{"id":"X"}}]}}}}`)
 	}))
 	restore := client.OverrideEndpoints(srv.URL, srv.URL)
 	t.Cleanup(func() { restore(); srv.Close() })
@@ -80,41 +86,56 @@ func TestDryRunNeverSendsWrites(t *testing.T) {
 		t.Fatalf("command tree walk found only %d leaves", len(all))
 	}
 	skip := map[string]bool{"open": true, "config": true, "completion": true, "help": true}
+	stopped := map[string]bool{}
 	for _, leaf := range all {
 		if skip[leaf.Name()] || (leaf.HasParent() && skip[leaf.Parent().Name()]) {
 			continue
 		}
 		path := strings.Fields(leaf.CommandPath())[1:]
-		for _, yes := range []bool{false, true} {
-			for _, populate := range []bool{false, true} {
-				resetFlags()
-				resetLocalFlags(leaf)
-				args := append([]string{}, path...)
-				args = append(args, "1", "2", "3", "--token", "tok", "--owner", "o", "--repo", "r", "--dry-run", "--json")
-				if yes {
-					args = append(args, "--yes")
+		for nargs := 0; nargs <= 3; nargs++ {
+			for _, yes := range []bool{false, true} {
+				for _, populate := range []bool{false, true} {
+					resetFlags()
+					resetLocalFlags(leaf)
+					args := append([]string{}, path...)
+					for i := 1; i <= nargs; i++ {
+						args = append(args, strconv.Itoa(i))
+					}
+					args = append(args, "--token", "tok", "--owner", "o", "--repo", "r", "--dry-run", "--json")
+					if yes {
+						args = append(args, "--yes")
+					}
+					leaf.Flags().VisitAll(func(f *pflag.Flag) {
+						if rootCmd.PersistentFlags().Lookup(f.Name) != nil || f.Name == "help" {
+							return
+						}
+						_, required := f.Annotations[cobra.BashCompOneRequiredFlag]
+						if !required && !populate {
+							return
+						}
+						switch f.Value.Type() {
+						case "int":
+							args = append(args, "--"+f.Name, "3")
+						case "string", "stringSlice", "stringArray":
+							args = append(args, "--"+f.Name, flagValue(leaf, f.Name))
+						}
+					})
+					rootCmd.SetOut(io.Discard)
+					rootCmd.SetErr(io.Discard)
+					_, err := runGx(t, args...)
+					if errors.Is(err, client.ErrDryRun) {
+						stopped[leaf.CommandPath()] = true
+					}
+					resetLocalFlags(leaf)
 				}
-				leaf.Flags().VisitAll(func(f *pflag.Flag) {
-					if rootCmd.PersistentFlags().Lookup(f.Name) != nil || f.Name == "help" {
-						return
-					}
-					_, required := f.Annotations[cobra.BashCompOneRequiredFlag]
-					if !required && !populate {
-						return
-					}
-					switch f.Value.Type() {
-					case "int":
-						args = append(args, "--"+f.Name, "3")
-					case "string", "stringSlice", "stringArray":
-						args = append(args, "--"+f.Name, "x")
-					}
-				})
-				rootCmd.SetArgs(args)
-				rootCmd.SetOut(io.Discard)
-				rootCmd.SetErr(io.Discard)
-				_, _ = runGx(t, args...)
-				resetLocalFlags(leaf)
 			}
+		}
+	}
+	// Anti-vacuity: every known mutating leaf must actually have reached its
+	// dry-run guard in at least one invocation.
+	for _, want := range mutatingLeaves {
+		if !stopped["gx "+want] {
+			t.Errorf("mutating command %q never reached its dry-run guard (test would be vacuous for it)", want)
 		}
 	}
 	rec.mu.Lock()
@@ -137,3 +158,93 @@ func TestDryRunExitsZeroOnIntendedMutation(t *testing.T) {
 }
 
 func isDryRun(err error) bool { return err != nil && strings.Contains(err.Error(), "dry-run") }
+
+// mutatingLeaves are the state-changing leaves the generic walk can drive with
+// placeholder flags; each must stop with ErrDryRun. issues edit, comments and
+// bulk need real values and are covered by TestDryRunReachesEveryMutatingCommand.
+var mutatingLeaves = []string{
+	"labels create", "labels delete",
+	"milestones create", "milestones edit", "milestones close", "milestones reopen",
+	"items add", "items add-draft", "items convert-draft", "items set", "items clear", "items archive",
+	"issues create", "issues close", "issues reopen", "issues assign", "issues transfer",
+	"issues develop", "issues pin", "issues unpin", "issues lock", "issues unlock",
+	"sub-issues add", "sub-issues remove", "sub-issues reorder",
+}
+
+// flagValue returns a value that gets a flag past its command's own validation.
+func flagValue(c *cobra.Command, name string) string {
+	switch name {
+	case "state":
+		return "closed"
+	case "reason", "close-reason":
+		return "completed"
+	case "due":
+		return "2026-06-01"
+	case "status", "priority", "iteration", "field", "clear-field":
+		return "x"
+	}
+	return "x"
+}
+
+// TestDryRunReachesEveryMutatingCommand runs each mutating leaf with arguments
+// valid enough to get past its own validation and asserts it stops at the
+// dry-run guard (ErrDryRun, or an explicit "--dry-run:" notice for the verbs
+// that gate themselves) without sending a write.
+func TestDryRunReachesEveryMutatingCommand(t *testing.T) {
+	rec := newRecordingServer(t)
+	cases := [][]string{
+		{"labels", "create", "--name", "n"},
+		{"labels", "delete", "n"},
+		{"milestones", "create", "--title", "t"},
+		{"milestones", "edit", "1", "--title", "t"},
+		{"milestones", "close", "1"},
+		{"milestones", "reopen", "1"},
+		{"items", "add", "1", "--project-number", "1"},
+		{"items", "add-draft", "--project-number", "1", "--title", "t"},
+		{"items", "convert-draft", "1", "--project-number", "1"},
+		{"items", "set", "1", "--project-number", "1", "--status", "x"},
+		{"items", "clear", "1", "--project-number", "1", "--field", "x"},
+		{"items", "archive", "1", "--project-number", "1"},
+		{"issues", "create", "--title", "t"},
+		{"issues", "edit", "1", "--title", "t"},
+		{"issues", "close", "1"},
+		{"issues", "reopen", "1"},
+		{"issues", "assign", "1", "--user", "u"},
+		{"issues", "transfer", "1", "--to-repo", "r2"},
+		{"issues", "develop", "1", "--name", "b"},
+		{"issues", "pin", "1"},
+		{"issues", "unpin", "1"},
+		{"issues", "lock", "1"},
+		{"issues", "unlock", "1"},
+		{"sub-issues", "add", "1", "2"},
+		{"sub-issues", "remove", "1", "2"},
+		{"sub-issues", "reorder", "1", "2"},
+		{"comments", "add", "1", "--body", "x"},
+		{"comments", "edit", "1", "--body", "x"},
+		{"comments", "delete", "1"},
+		{"bulk", "edit", "--label", "a", "--add-label", "b"},
+		{"bulk", "close", "--label", "a"},
+	}
+	for _, c := range cases {
+		c := c
+		t.Run(strings.Join(c[:2], " "), func(t *testing.T) {
+			for _, yes := range []bool{false, true} {
+				args := append(append([]string{}, c...), "--dry-run", "--token", "t", "--owner", "o", "--repo", "r")
+				if yes {
+					args = append(args, "--yes")
+				}
+				var err error
+				stderr := captureStderr(func() { _, err = runGx(t, args...) })
+				switch {
+				case errors.Is(err, client.ErrDryRun):
+				case err == nil && strings.Contains(stderr, "--dry-run:"):
+				default:
+					t.Fatalf("yes=%v: did not stop at dry-run guard: err=%v stderr=%q", yes, err, stderr)
+				}
+			}
+		})
+	}
+	if len(rec.writes) != 0 {
+		t.Fatalf("--dry-run sent writes: %v", rec.writes)
+	}
+}
