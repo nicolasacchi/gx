@@ -24,23 +24,23 @@ func TestIsRetryable(t *testing.T) {
 		name   string
 		status int
 		hdr    map[string]string
-		method string
+		safe   bool
 		want   bool
 	}{
-		{"429 retried", 429, nil, "GET", true},
-		{"403 with retry-after retried", 403, map[string]string{"Retry-After": "1"}, "POST", true},
-		{"bare 403 not retried", 403, nil, "GET", false},
-		{"500 GET retried", 500, nil, "GET", true},
-		{"500 POST not retried (dup-create risk)", 500, nil, "POST", false},
-		{"502 PATCH retried", 502, nil, "PATCH", true},
-		{"200 not retried", 200, nil, "GET", false},
-		{"404 not retried", 404, nil, "GET", false},
-		{"422 not retried", 422, nil, "POST", false},
+		{"429 retried", 429, nil, true, true},
+		{"429 retried for unsafe writes too", 429, nil, false, true},
+		{"403 with retry-after retried", 403, map[string]string{"Retry-After": "1"}, false, true},
+		{"bare 403 not retried", 403, nil, true, false},
+		{"500 safe retried", 500, nil, true, true},
+		{"502 write not retried (gateway may follow a commit)", 502, nil, false, false},
+		{"200 not retried", 200, nil, true, false},
+		{"404 not retried", 404, nil, true, false},
+		{"422 not retried", 422, nil, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isRetryable(mkResp(tc.status, tc.hdr), tc.method); got != tc.want {
-				t.Errorf("isRetryable(%d,%s)=%v want %v", tc.status, tc.method, got, tc.want)
+			if got := isRetryable(mkResp(tc.status, tc.hdr), tc.safe); got != tc.want {
+				t.Errorf("isRetryable(%d,%v)=%v want %v", tc.status, tc.safe, got, tc.want)
 			}
 		})
 	}

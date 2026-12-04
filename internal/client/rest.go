@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,6 +31,7 @@ type Client struct {
 	owner   string
 	repo    string
 	verbose bool
+	dryRun  bool
 }
 
 // New creates a GitHub API client.
@@ -42,6 +44,11 @@ func New(token, owner, repo string, verbose bool) *Client {
 		verbose: verbose,
 	}
 }
+
+// SetDryRun makes the client refuse every state-changing request: instead of
+// sending it, the client prints the intended mutation to stderr and returns
+// ErrDryRun. Reads (GET and GraphQL queries) are unaffected.
+func (c *Client) SetDryRun(on bool) { c.dryRun = on }
 
 // Owner returns the configured org/user.
 func (c *Client) Owner() string { return c.owner }
@@ -62,7 +69,15 @@ func (c *Client) repoPath(path string) string {
 	return fmt.Sprintf("%s/repos/%s/%s/%s", baseURL, c.owner, c.repo, strings.TrimLeft(path, "/"))
 }
 
+// doRequest sends a REST request. Every non-GET method here is a write.
 func (c *Client) doRequest(ctx context.Context, method, rawURL string, body any) (json.RawMessage, error) {
+	return c.send(ctx, method, rawURL, body, false, method != http.MethodGet && method != http.MethodHead)
+}
+
+// send is the single chokepoint for every HTTP request. readOnlyPost marks a
+// POST that only reads (GraphQL queries) so it may be retried like a GET;
+// write marks a state-changing request, which --dry-run never sends.
+func (c *Client) send(ctx context.Context, method, rawURL string, body any, readOnlyPost, write bool) (json.RawMessage, error) {
 	// Marshal the body once so it can be re-buffered on each retry attempt
 	// (an io.Reader is consumed by the first send).
 	var bodyBytes []byte
@@ -77,6 +92,12 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body any)
 			bodyBytes = b
 		}
 	}
+
+	if write && c.dryRun {
+		return nil, c.dryRunStop(method, rawURL, bodyBytes)
+	}
+
+	safeToRetry := idempotent(method) || readOnlyPost
 
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
@@ -97,9 +118,10 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body any)
 
 		resp, err := c.http.Do(req)
 		if err != nil {
-			// Transient network error (conn reset/refused, EOF). Safe to retry for
-			// non-POST methods; a POST may have reached the server and created state.
-			if attempt < maxRetries && method != http.MethodPost {
+			// Transient network error (conn reset/refused, EOF). Retried only when
+			// the request is idempotent or a read-only POST; otherwise it may have
+			// reached the server and committed state.
+			if attempt < maxRetries && safeToRetry {
 				lastErr = err
 				delay := capDelay(time.Duration(1<<attempt) * time.Second)
 				if c.verbose {
@@ -132,7 +154,7 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body any)
 			}
 			// Retry rate limits (any method, the request was rejected not processed)
 			// and transient 5xx (skip POST to avoid duplicate creates).
-			if attempt < maxRetries && isRetryable(resp, method) {
+			if attempt < maxRetries && isRetryable(resp, safeToRetry) {
 				delay := retryDelay(resp, attempt)
 				if c.verbose {
 					fmt.Fprintf(os.Stderr, "  ↻ retrying after %s (status %d, attempt %d/%d)\n", delay, resp.StatusCode, attempt+1, maxRetries)
@@ -159,17 +181,18 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body any)
 // isRetryable reports whether a failed response should be retried. Rate limits
 // (429, or 403 carrying a Retry-After) are always safe to retry because the
 // request was rejected before processing. Transient 5xx are retried only for
-// non-POST methods, since a POST may have partially succeeded (duplicate creates).
+// idempotent methods and read-only POSTs, since a gateway 5xx can follow a
+// committed write (duplicate creates).
 // A bare 403 without Retry-After (auth failure or a secondary limit that has no
 // hint) is NOT retried — hammering a secondary limit only extends the block.
-func isRetryable(resp *http.Response, method string) bool {
+func isRetryable(resp *http.Response, safeToRetry bool) bool {
 	switch {
 	case resp.StatusCode == 429:
 		return true
 	case resp.StatusCode == 403:
 		return resp.Header.Get("Retry-After") != ""
 	case resp.StatusCode >= 500:
-		return method != http.MethodPost
+		return safeToRetry
 	default:
 		return false
 	}
@@ -246,4 +269,27 @@ func (c *Client) Delete(ctx context.Context, path string) error {
 // assignees, which GitHub models as DELETE .../assignees with an assignees array).
 func (c *Client) DeleteBody(ctx context.Context, path string, body any) (json.RawMessage, error) {
 	return c.doRequest(ctx, "DELETE", c.repoPath(path), body)
+}
+
+// idempotent reports whether a method may be replayed after a transport error
+// or a 5xx without risking a duplicated side effect.
+func idempotent(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
+		return true
+	}
+	return false
+}
+
+// ErrDryRun is returned in place of sending a state-changing request when the
+// client is in dry-run mode. The intended mutation has already been printed;
+// the CLI entry point treats it as success (exit 0).
+var ErrDryRun = errors.New("dry-run: mutation not sent")
+
+func (c *Client) dryRunStop(method, target string, body []byte) error {
+	fmt.Fprintf(os.Stderr, "--dry-run: would %s %s\n", method, target)
+	if len(body) > 0 {
+		fmt.Fprintf(os.Stderr, "  body: %s\n", body)
+	}
+	return ErrDryRun
 }
