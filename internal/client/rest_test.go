@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -128,6 +129,38 @@ func TestDoRequestBare403NoRetry(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&n); got != 1 {
 		t.Errorf("attempts=%d want 1 (bare 403 not retried)", got)
+	}
+}
+
+// A 403 is an auth failure (exit 2) unless GitHub marks it as a rate limit
+// (X-RateLimit-Remaining: 0, or Retry-After once retries run out): exit 5.
+func TestDoRequest403ExitCodes(t *testing.T) {
+	cases := []struct {
+		name    string
+		headers map[string]string
+		want    int
+	}{
+		{"bare 403 is auth", nil, 2},
+		{"primary rate limit", map[string]string{"X-RateLimit-Remaining": "0"}, 5},
+		{"remaining quota left is auth", map[string]string{"X-RateLimit-Remaining": "4999"}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				for k, v := range tc.headers {
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(403)
+				_, _ = w.Write([]byte(`{"message":"Forbidden"}`))
+			}))
+			defer srv.Close()
+			withBaseURL(t, srv.URL)
+			_, err := New("t", "o", "r", false).Get(context.Background(), "issues", nil)
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.ExitCode() != tc.want {
+				t.Fatalf("want exit %d, got %v", tc.want, err)
+			}
+		})
 	}
 }
 

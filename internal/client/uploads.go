@@ -87,7 +87,7 @@ func (c *Client) UploadAttachment(ctx context.Context, repoID int64, name, conte
 	if json.Unmarshal(resp, &asset) != nil || asset.URL == "" {
 		return "", fmt.Errorf("upload of %s returned no asset URL (the undocumented endpoint may have changed): %s", name, truncate(string(resp), 200))
 	}
-	if u, err := url.Parse(asset.URL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if u, err := url.Parse(asset.URL); err != nil || u.Scheme != "https" || u.Host == "" {
 		return "", fmt.Errorf("upload of %s returned an invalid asset URL %q", name, asset.URL)
 	}
 	return asset.URL, nil
@@ -102,6 +102,12 @@ func explainUploadError(e *APIError, name, repo string) {
 		if d := validationDetail(e.Errors[0]); d != "" {
 			detail = fmt.Sprintf("%s (%s)", detail, d)
 		}
+	}
+	if e.Kind == "rate_limited" {
+		// A 403 that is a rate limit, not a permission problem.
+		e.Message = fmt.Sprintf("upload of %s rate limited after retries: %s", name, detail)
+		e.Errors = nil
+		return
 	}
 	switch e.StatusCode {
 	case 401:

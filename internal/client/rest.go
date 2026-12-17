@@ -220,6 +220,11 @@ func (c *Client) do(ctx context.Context, r request) (json.RawMessage, error) {
 					return nil, ctx.Err()
 				}
 			}
+			if rateLimited403(resp) {
+				// GitHub signals primary/secondary rate limits with a 403 too;
+				// it is a rate limit (exit 5), not an auth failure (exit 2).
+				apiErr.Kind = "rate_limited"
+			}
 			return nil, apiErr
 		}
 
@@ -249,6 +254,13 @@ func isRetryable(resp *http.Response, safeToRetry bool) bool {
 	default:
 		return false
 	}
+}
+
+// rateLimited403 reports whether a 403 is GitHub's rate-limit answer (a
+// Retry-After, or X-RateLimit-Remaining: 0) rather than missing permission.
+func rateLimited403(resp *http.Response) bool {
+	return resp.StatusCode == 403 &&
+		(resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0")
 }
 
 // retryDelay computes how long to wait before the next attempt, honoring

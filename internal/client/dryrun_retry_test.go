@@ -120,6 +120,8 @@ func TestExitCodes(t *testing.T) {
 		{&APIError{StatusCode: 200, GraphQLType: "SOMETHING_ELSE"}, 1},
 		{&APIError{StatusCode: 200}, 1},
 		{&APIError{Kind: "write_locked"}, 6},
+		{&APIError{StatusCode: 403}, 2},
+		{&APIError{StatusCode: 403, Kind: "rate_limited"}, 5},
 	}
 	for _, tc := range cases {
 		if got := tc.err.ExitCode(); got != tc.want {

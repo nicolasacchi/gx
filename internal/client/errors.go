@@ -33,8 +33,9 @@ type APIError struct {
 
 	// Kind classifies non-transport errors raised before/around a request.
 	// Empty for ordinary GitHub API failures. Currently: "write_locked" (6),
-	// "validation" (3, client-side checks) and "forbidden" (2, a status the
-	// endpoint uses to mean missing permission).
+	// "validation" (3, client-side checks), "forbidden" (2, a status the
+	// endpoint uses to mean missing permission) and "rate_limited" (5, a 403
+	// that is GitHub's rate-limit answer).
 	Kind   string
 	Detail string // human-readable reason (used when StatusCode == 0)
 	Hint   string // actionable next step, appended to Error()
@@ -90,7 +91,8 @@ func validationDetail(v ValidationError) string {
 //
 // GitHub-specific refinements: REST 422/409/413 are validation failures (3),
 // GraphQL errors (HTTP 200) are mapped from their error type, and the local
-// kinds "validation" (3) and "forbidden" (2) win over the status.
+// kinds "validation" (3), "forbidden" (2) and "rate_limited" (5) win over the
+// status.
 func (e *APIError) ExitCode() int {
 	switch e.Kind {
 	case "validation":
@@ -101,6 +103,9 @@ func (e *APIError) ExitCode() int {
 		// A status that GitHub uses to mean "no permission" on a given
 		// endpoint (the attachment upload answers 404 without write access).
 		return 2
+	case "rate_limited":
+		// A 403 carrying Retry-After or X-RateLimit-Remaining: 0.
+		return 5
 	}
 	if e.Kind == "" {
 		switch e.StatusCode {

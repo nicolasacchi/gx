@@ -31,6 +31,7 @@ type uploadServer struct {
 	statuses  []int
 	headers   map[int]http.Header
 	noURL     bool
+	assetURL  string // overrides the URL a 201 answers with
 	errorBody string
 }
 
@@ -72,6 +73,8 @@ func newUploadServer(t *testing.T, statuses ...int) *uploadServer {
 		switch {
 		case status == 201 && us.noURL:
 			io.WriteString(w, `{}`)
+		case status == 201 && us.assetURL != "":
+			io.WriteString(w, `{"url":"`+us.assetURL+`"}`)
 		case status == 201:
 			io.WriteString(w, `{"url":"https://github.com/user-attachments/assets/0b7e1e2c-uuid"}`)
 		case us.errorBody != "":
@@ -151,6 +154,7 @@ func TestUploadAttachmentErrors(t *testing.T) {
 		headers     map[int]http.Header
 		errorBody   string
 		noURL       bool
+		assetURL    string
 		wantExit    int
 		wantMsg     string
 		wantUploads int
@@ -166,6 +170,9 @@ func TestUploadAttachmentErrors(t *testing.T) {
 		{name: "429 is retried then succeeds", statuses: []int{429, 201}, headers: map[int]http.Header{429: {"Retry-After": {"0"}}}, wantUploads: 2, wantURL: true},
 		{name: "403 with Retry-After is a rate limit, retried", statuses: []int{403, 201}, headers: map[int]http.Header{403: {"Retry-After": {"0"}}}, wantUploads: 2, wantURL: true},
 		{name: "201 without url", noURL: true, wantExit: 1, wantMsg: "returned no asset URL", wantUploads: 1},
+		{name: "201 with a non-https url is refused", assetURL: "http://github.com/user-attachments/assets/x", wantExit: 1, wantMsg: "invalid asset URL", wantUploads: 1},
+		{name: "403 with X-RateLimit-Remaining 0 is a rate limit, not auth", statuses: []int{403},
+			headers: map[int]http.Header{403: {"X-Ratelimit-Remaining": {"0"}}}, wantExit: 5, wantMsg: "rate limited", wantUploads: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -173,7 +180,7 @@ func TestUploadAttachmentErrors(t *testing.T) {
 			if tc.headers != nil {
 				us.headers = tc.headers
 			}
-			us.errorBody, us.noURL = tc.errorBody, tc.noURL
+			us.errorBody, us.noURL, us.assetURL = tc.errorBody, tc.noURL, tc.assetURL
 			c := New("tok", "o", "r", false)
 			u, err := c.UploadAttachment(context.Background(), 987654, "chart.png", "image/png", pngBytes)
 			if len(us.uploads) != tc.wantUploads {
