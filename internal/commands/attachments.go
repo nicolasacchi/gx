@@ -53,6 +53,8 @@ Supported types and limits follow GitHub's "Attaching files" help page: images
 (png gif jpg jpeg svg bmp tif tiff) up to 10 MB, videos (mp4 mov webm) up to 100 MB
 (10 MB on free plans, enforced by GitHub), other documented types (pdf, docx, xlsx,
 csv, txt, md, json, zip, …) up to 25 MB. Anything else exits 3 before uploading.
+Only images have been verified live on this endpoint (gh uses it for images and
+videos); if GitHub refuses another type, gx exits 3.
 
 The uploads are orphans until a body references them; prefer --attach or
 --upload-local-images on issues create/edit and comments add/edit.

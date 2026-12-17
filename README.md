@@ -79,7 +79,7 @@ The same upload is built into the write commands `issues create`, `issues edit`,
 | Flag | Effect |
 |------|--------|
 | `--attach <file>` (repeatable) | Upload the file and append one Markdown line per file to the body. On `edit` without a new body, appends to the current body. |
-| `--upload-local-images` | Upload every local file referenced as `![alt](path)` in the body (relative to the `--body-file`/`--file` directory, or to the working directory for `--body`), once per distinct file, and replace the paths with the URLs. `http(s)` and other URLs, and code blocks, are left untouched. |
+| `--upload-local-images` | Upload every local **image or video** referenced as `![alt](path)` in the body (relative to the `--body-file`/`--file` directory, or to the working directory for `--body`), once per distinct file, and replace the paths with the URLs. Any other type referenced that way exits 3 (use `--attach`). `http(s)` and other URLs, fenced code (also in quotes and lists), code spans and HTML comments are left untouched; indented 4-space code blocks are not detected. The body chooses which local files are read: use it on bodies you wrote or reviewed. |
 
 Accepted types and sizes follow GitHub's [Attaching files](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)
 help page — images (png, gif, jpg, jpeg, svg, bmp, tif, tiff) up to 10 MB, videos (mp4, mov, webm) up to
@@ -90,7 +90,9 @@ Uploading needs write (push) access to the repository; without it GitHub answers
 
 > [!WARNING]
 > The upload endpoint (`POST https://uploads.github.com/user-attachments/assets`) is **not documented** by
-> GitHub and may change without notice.
+> GitHub and may change without notice. It has been verified live with images only; `gh --attach` uses it for
+> images and videos. Whether it accepts the other documented types (pdf, csv, …) is unverified: if GitHub
+> refuses one, gx exits 3 and writes nothing.
 
 > [!NOTE]
 > **Privacy.** An uploaded file keeps the repository's visibility: on a private repository only people with

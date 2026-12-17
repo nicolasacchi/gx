@@ -156,10 +156,16 @@ gx attachments upload chart.png --dry-run               # lists file, size, MIME
 
 Uploads go to `POST https://uploads.github.com/user-attachments/assets?name=<file>&content_type=<mime>&repository_id=<id>`
 (raw bytes; `Authorization: Bearer`, `Accept: application/json`, `Content-Type: <mime>`) → `201 {"url":"https://github.com/user-attachments/assets/<uuid>"}`.
-The repository id comes from `GET /repos/{owner}/{repo}` (`.id`, cached per run). Same endpoint as the web uploader and `gh … --attach`.
+The repository id comes from `GET /repos/{owner}/{repo}` (`.id`, cached per run). It is the endpoint `gh` (2.107+) uses for
+`gh issue create/comment --attach`, which sends **images and videos only** (gh also sends `Content-Type: application/octet-stream`;
+the verified recipe above sends the MIME type, and both are accepted).
 
 > **Undocumented endpoint.** GitHub does not document this API; it may change or disappear without notice.
 > A `201` without a `url`, or an unexpected `404`, is the first sign — gx reports it rather than guessing.
+> **Verified live: images only** (PNG charts, 17 Dec 2026); gh uses the endpoint for images and videos. The non-media
+> types below are on GitHub's list for the web UI, which stores such files under `/user-attachments/files/…`
+> through a different flow: whether this endpoint accepts them is **unverified**. If GitHub refuses one, gx
+> reports GitHub's message and exits 3; nothing is written.
 
 > **Privacy.** An asset keeps the **repository's visibility**: on a private repo its URL answers 404 without auth
 > and 302 to a signed S3 URL with auth; on a public repo anyone with the URL can fetch it. Do not attach anything
@@ -176,19 +182,26 @@ The repository id comes from `GET /repos/{owner}/{repo}` (`.id`, cached per run)
 - **`--upload-local-images`** (opt-in, same four commands): scans the body (`--body`/`--body-file`/`--file`) for
   inline `![alt](path)` whose path is an existing local file — relative to the **body file's directory** for a
   file, to the **working directory** for `--body` — uploads each distinct file once and replaces the targets
-  (alt and title kept; a video reference becomes the bare URL). Left alone: `http(s)://`, `//host`, `data:` and
-  other scheme URLs, `#fragments`, code fences/spans, `[links](x)`, reference-style `![a][id]`, HTML `<img>`.
-  A local-looking path that does not exist is warned about on stderr and kept. Needs a body (exit 3 otherwise).
-  An `--attach` file the body already references is rewritten in place, not appended.
+  (alt and title kept; a video reference becomes the bare URL). **Images and videos only:** any other type
+  referenced as `![…](path)` exits 3 before any request (use `--attach`). The **body** chooses which local files
+  are read (absolute and `../` paths included), so use it on bodies you wrote or reviewed; each upload is echoed
+  on stderr. Left alone: `http(s)://`, `//host`, `data:` and other scheme URLs, `#fragments`, fenced code (also
+  inside `>` quotes and list items), code spans, HTML comments, `[links](x)`, reference-style `![a][id]`, HTML
+  `<img>`. **Not detected:** indented (4-space) code blocks — an image reference there is uploaded and rewritten.
+  A local-looking path that does not exist (including `chart.png#gh-dark-mode-only`) is warned about on stderr
+  and kept. Needs a body (exit 3 otherwise). An `--attach` file the body already references is rewritten in
+  place, not appended.
 - **Types and limits** (GitHub help "Attaching files"), checked client-side before any request — anything else
   exits **3**: images `png gif jpg jpeg svg bmp tif tiff` ≤ 10 MB; videos `mp4 mov webm` ≤ 100 MB (GitHub caps
   free plans at 10 MB and answers 422); other documented types ≤ 25 MB (`pdf docx pptx xlsx xls xlsm odt fodt ods
   fods odp fodp odg fodg odf rtf doc txt md copilotmd csv tsv log json jsonc c cs cpp css drawio dmp html htm java
-  js ipynb patch php cpuprofile pdb py sh sql ts tsx xml yaml yml zip gz tgz debug msg eml mp3 wav`). `.webp` is
-  not on the documented list and is refused. Empty files, directories and missing paths exit 3 too.
+  js ipynb patch php cpuprofile pdb py sh sql ts tsx xml yaml yml zip gz tgz debug msg eml mp3 wav`; see the
+  unverified note above). `.webp` is not on the documented list and is refused, although `gh --attach` sends it to
+  this endpoint. Empty files, directories and missing paths exit 3 too.
 - **Exit codes:** 2 = 401/403, **and 404 on the upload** (the endpoint answers 404 when the token lacks write/push
   access — the repo itself was resolved just before); 3 = client-side validation, 413/422 from GitHub; 4 = the
-  repository is not found (`GET /repos/...` 404, nothing uploaded); 5 = rate limited after retries; 1 = 5xx /
+  repository is not found (`GET /repos/...` 404, nothing uploaded); 5 = rate limited (429 after retries, or a
+  403 with `Retry-After` after retries / `X-RateLimit-Remaining: 0`); 1 = 5xx /
   network / missing `url`. No confirmation gate (6 does not apply): every upload is explicitly requested.
 - **Retries:** the upload is a non-idempotent POST — retried only on 429 / 403 + `Retry-After` (rejected, not
   processed), never on network errors or 5xx, so a retry cannot create a duplicate asset.
@@ -222,10 +235,10 @@ gx open 123
 |------|---------|
 | 0 | Success |
 | 1 | API/network error |
-| 2 | Auth error (401/403, GraphQL FORBIDDEN/UNAUTHORIZED, 404 on an attachment upload = no write access) |
+| 2 | Auth error (401/403 except rate-limit 403s, GraphQL FORBIDDEN/UNAUTHORIZED, 404 on an attachment upload = no write access) |
 | 3 | Validation (400, REST 422/409/413, GraphQL validation-type errors, client-side attachment checks) |
 | 4 | Not found (404, GraphQL NOT_FOUND) |
-| 5 | Rate limited (429, GraphQL RATE_LIMITED) |
+| 5 | Rate limited (429; 403 with `X-RateLimit-Remaining: 0` or with `Retry-After` once retries run out; GraphQL RATE_LIMITED) |
 | 6 | Write refused — confirmation required (`write_locked`); re-run with `--yes` |
 
 > **Stale builds ignore `--dry-run`.** Client-level enforcement landed in 87aa343 (2026-12-04), after
@@ -233,7 +246,7 @@ gx open 123
 > write (e.g. `gx --dry-run items set … --status Draft`) is **applied**, in any flag position. Check
 > `gx --version` and reinstall from `main` (`make install`) before relying on `--dry-run`.
 
-Fleet-canonical table (`clicore/cierrors.ExitCodeFor`), refined locally in `APIError.ExitCode` for 422/409/413, GraphQL error types (GraphQL answers HTTP 200) and the local kinds `validation` (3) and `forbidden` (2). Auth was `3` before v1.0.0-6 (2c24f5e), now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
+Fleet-canonical table (`clicore/cierrors.ExitCodeFor`), refined locally in `APIError.ExitCode` for 422/409/413, GraphQL error types (GraphQL answers HTTP 200) and the local kinds `validation` (3), `forbidden` (2) and `rate_limited` (5, a rate-limit 403). Auth was `3` before v1.0.0-6 (2c24f5e), now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
 
 ## Architecture
 
