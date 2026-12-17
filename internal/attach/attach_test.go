@@ -178,6 +178,15 @@ func TestFindAndRewriteLocalImages(t *testing.T) {
 		{"directory reported", "![c](img)", 0, 1, "![c](img)"},
 		{"video becomes a bare URL", "![](clip.mp4)", 1, 0, "U3"},
 		{"nested brackets in alt", "![a [b] c](chart.png)", 1, 0, "![a [b] c](U1)"},
+		{"fence inside a blockquote", "> ```\n> ![q](chart.png)\n> ```\n![d](chart.png)", 1, 0, "> ```\n> ![q](chart.png)\n> ```\n![d](U1)"},
+		{"fence indented in a list item", "1. item\n\n    ```\n    ![x](chart.png)\n    ```\n- ![y](chart.png)", 1, 0,
+			"1. item\n\n    ```\n    ![x](chart.png)\n    ```\n- ![y](U1)"},
+		{"fence opened on a list marker line", "- ```md\n  ![x](chart.png)\n  ```", 0, 0, "- ```md\n  ![x](chart.png)\n  ```"},
+		{"longer outer fence holds a shorter one", "````\n```\n![a](chart.png)\n```\n````\n![z](chart.png)", 1, 0,
+			"````\n```\n![a](chart.png)\n```\n````\n![z](U1)"},
+		{"HTML comment on one line", "<!-- ![h](chart.png) --> ![v](chart.png)", 1, 0, "<!-- ![h](chart.png) --> ![v](U1)"},
+		{"HTML comment over several lines", "<!--\n![h](chart.png)\n-->\n![v](chart.png)", 1, 0, "<!--\n![h](chart.png)\n-->\n![v](U1)"},
+		{"comment opener in inline code is not a comment", "`<!--` ![v](chart.png)", 1, 0, "`<!--` ![v](U1)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -224,6 +224,7 @@ func TestAttachAndUploadLocalImagesOnWrites(t *testing.T) {
 		wantExit    int
 		wantStderr  string
 		noWrites    bool
+		noRequests  bool // nothing at all reaches GitHub, not even a read
 	}{
 		{name: "issues create --attach appends to --body",
 			args:     []string{"issues", "create", "--title", "T", "--body", "Weekly orders", "--attach", chart, "--attach", pdf},
@@ -259,6 +260,14 @@ func TestAttachAndUploadLocalImagesOnWrites(t *testing.T) {
 			wantUploads: []string{"chart.png"}, wantStderr: "missing.png: no such file, left unchanged"},
 		{name: "--upload-local-images without a body is a validation error",
 			args: []string{"issues", "edit", "123", "--upload-local-images", "--title", "x"}, wantExit: 3, noWrites: true},
+		{name: "--upload-local-images refuses a non-image file the body points at, before any request",
+			args:     []string{"comments", "add", "123", "--body", "![x](" + writeFile(t, dir, "settings.json", `{"token":"s3cret"}`) + ")", "--upload-local-images"},
+			wantExit: 3, noWrites: true, noRequests: true},
+		{name: "--upload-local-images leaves code in quotes and HTML comments alone",
+			args:  []string{"comments", "add", "123", "--body", "> ```\n> ![q](chart.png)\n> ```\n<!-- ![h](report.pdf) -->\n![v](chart.png)", "--upload-local-images"},
+			chdir: dir, writeKey: "POST /repos/o/r/issues/123/comments",
+			wantBody:    "> ```\n> ![q](chart.png)\n> ```\n<!-- ![h](report.pdf) -->\n![v](" + u1 + ")",
+			wantUploads: []string{"chart.png"}},
 		{name: "--attach of an unsupported type fails before any request",
 			args: []string{"issues", "create", "--title", "T", "--attach", writeFile(t, dir, "x.exe", "MZ")}, wantExit: 3, noWrites: true},
 		{name: "dry-run: no upload, no issue",
@@ -291,6 +300,9 @@ func TestAttachAndUploadLocalImagesOnWrites(t *testing.T) {
 			}
 			if tc.wantStderr != "" && !strings.Contains(stderr, tc.wantStderr) {
 				t.Fatalf("stderr lacks %q:\n%s", tc.wantStderr, stderr)
+			}
+			if tc.noRequests && len(api.requests) != 0 {
+				t.Fatalf("expected no request at all, got %v", api.requests)
 			}
 			if tc.noWrites {
 				if len(api.writes) != 0 || len(api.uploads) != 0 {

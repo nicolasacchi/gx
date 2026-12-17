@@ -30,9 +30,11 @@ var schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*:`)
 // FindLocalImages returns the inline image references in body whose target is
 // a local path naming an existing regular file. Relative targets resolve
 // against baseDir. URLs (any scheme, or //host), fragments and references in
-// fenced code blocks or inline code spans are ignored. Targets that look local
-// but do not name a file are returned as skipped, so the caller can warn.
-// Reference-style images ([alt][id]) and HTML <img> tags are not rewritten.
+// fenced code blocks (also inside blockquotes and list items), inline code
+// spans and HTML comments are ignored. Targets that look local but do not name
+// a file are returned as skipped, so the caller can warn. Reference-style
+// images ([alt][id]) and HTML <img> tags are not rewritten. Indented (4-space)
+// code blocks are not detected: references in them are treated as live.
 func FindLocalImages(body, baseDir string) ([]Ref, []Skipped) {
 	var refs []Ref
 	var skipped []Skipped
@@ -115,43 +117,66 @@ func Rewrite(body string, refs []Ref, urls map[string]string, kinds map[string]K
 	return body
 }
 
-// scanImages finds every inline image reference outside code.
+// scanImages finds every inline image reference outside code and outside
+// HTML comments.
 func scanImages(body string) []Ref {
 	var refs []Ref
-	inFence := false
+	inFence, inComment := false, false
 	var fenceChar byte
 	fenceLen := 0
 	offset := 0
 	for _, line := range strings.SplitAfter(body, "\n") {
 		start := offset
 		offset += len(line)
-		if ch, n, ok := fenceOpen(line); ok {
-			if !inFence {
-				inFence, fenceChar, fenceLen = true, ch, n
-				continue
-			}
-			if ch == fenceChar && n >= fenceLen && strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), string(ch))) == "" {
-				inFence = false
-				continue
+		if !inComment {
+			if ch, n, ok := fenceOpen(line); ok {
+				if !inFence {
+					inFence, fenceChar, fenceLen = true, ch, n
+					continue
+				}
+				if ch == fenceChar && n >= fenceLen && strings.TrimSpace(strings.TrimLeft(fenceText(line), string(ch))) == "" {
+					inFence = false
+					continue
+				}
 			}
 		}
 		if inFence {
 			continue
 		}
-		refs = append(refs, scanLine(line, start)...)
+		var found []Ref
+		found, inComment = scanLine(line, start, inComment)
+		refs = append(refs, found...)
 	}
 	return refs
 }
 
-// fenceOpen reports whether line is a code fence (``` or ~~~, at most three
-// spaces of indentation) and returns its character and length.
-func fenceOpen(line string) (byte, int, bool) {
-	trimmed := strings.TrimRight(line, "\r\n")
-	indent := len(trimmed) - len(strings.TrimLeft(trimmed, " "))
-	if indent > 3 {
-		return 0, 0, false
+// listMarkerRe matches a list item marker (-, *, +, 1. or 1)) and the space
+// after it.
+var listMarkerRe = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)])[ \t]+`)
+
+// fenceText strips what can stand in front of a fence inside a container:
+// blockquote markers (> > …), list item markers and indentation, so a fence
+// nested in a quote or a list item is still recognised. Erring towards "this
+// is a fence" leaves references unrewritten rather than rewriting code.
+func fenceText(line string) string {
+	s := strings.TrimRight(line, "\r\n")
+	for {
+		s = strings.TrimLeft(s, " \t")
+		switch {
+		case strings.HasPrefix(s, ">"):
+			s = s[1:]
+		case listMarkerRe.MatchString(s):
+			s = s[len(listMarkerRe.FindString(s)):]
+		default:
+			return s
+		}
 	}
-	s := trimmed[indent:]
+}
+
+// fenceOpen reports whether line is a code fence (``` or ~~~), possibly
+// inside a blockquote or a list item, and returns its character and length.
+func fenceOpen(line string) (byte, int, bool) {
+	s := fenceText(line)
 	if len(s) < 3 || (s[0] != '`' && s[0] != '~') {
 		return 0, 0, false
 	}
@@ -169,12 +194,28 @@ func fenceOpen(line string) (byte, int, bool) {
 	return ch, n, true
 }
 
-// scanLine finds image references in one line, skipping inline code spans.
-func scanLine(line string, base int) []Ref {
+// scanLine finds image references in one line, skipping inline code spans and
+// HTML comments. inComment says the line starts inside a comment opened on an
+// earlier line; the result says whether the line ends inside one.
+func scanLine(line string, base int, inComment bool) ([]Ref, bool) {
 	var refs []Ref
-	for i := 0; i < len(line); {
+	i := 0
+	if inComment {
+		end := strings.Index(line, "-->")
+		if end < 0 {
+			return nil, true
+		}
+		i = end + 3
+	}
+	for i < len(line) {
 		c := line[i]
 		switch {
+		case c == '<' && strings.HasPrefix(line[i:], "<!--"):
+			end := strings.Index(line[i+4:], "-->")
+			if end < 0 {
+				return refs, true
+			}
+			i += 4 + end + 3
 		case c == '\\':
 			i += 2
 		case c == '`':
@@ -199,7 +240,7 @@ func scanLine(line string, base int) []Ref {
 			i++
 		}
 	}
-	return refs
+	return refs, false
 }
 
 func run(s string, i int, ch byte) int {

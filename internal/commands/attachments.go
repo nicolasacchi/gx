@@ -27,7 +27,7 @@ func init() {
 		c.Flags().StringArrayVar(&attachFiles, "attach", nil,
 			"Upload a local file and append its Markdown to the body (repeatable)")
 		c.Flags().BoolVar(&uploadLocalImages, "upload-local-images", false,
-			"Upload local files referenced as ![alt](path) in the body and replace the paths with their URLs")
+			"Upload local images/videos referenced as ![alt](path) in the body and replace the paths with their URLs")
 	}
 }
 
@@ -190,6 +190,15 @@ func planAttachments(body, baseDir string, bodyGiven bool) (*attachPlan, error) 
 			a, err := attach.Inspect(r.Abs)
 			if err != nil {
 				return nil, validationError(fmt.Errorf("body image %s: %w", r.Target, err))
+			}
+			if a.Kind == attach.File {
+				// The body, not the command line, names these files: only
+				// images and videos are read, so a body from elsewhere cannot
+				// make gx upload a config or data file (e.g. a .json or .yml
+				// holding credentials) that ![](...) would not even render.
+				return nil, &client.APIError{Kind: "validation", Detail: fmt.Sprintf(
+					"body image %s is not an image or video (%s): --upload-local-images only uploads images and videos; use --attach for other files",
+					r.Target, a.MIME)}
 			}
 			a.Path = r.Target
 			seen[r.Abs] = true
