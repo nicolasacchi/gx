@@ -27,7 +27,7 @@ Resolution order (first non-empty wins):
 | `--verbose` | false | Print requests to stderr |
 | `--quiet` | false | Suppress non-error output |
 | `--yes` / `--confirm` | false | Confirm destructive operations (`bulk close/edit`, `comments delete`) |
-| `--dry-run` | false | Enforced in the client for EVERY write (REST POST/PATCH/PUT/DELETE, GraphQL mutations) and for the local `config add/remove/use` writes: prints the intended mutation to stderr and exits 0 without sending. Reads (GET, GraphQL queries) still run. A command with several mutations stops at, and shows, the first one. Position-independent: `gx --dry-run items set …`, `gx items --dry-run set …` and `gx items set … --dry-run` are equivalent (tested) |
+| `--dry-run` | false | Enforced in the client for EVERY write (REST POST/PATCH/PUT/DELETE, GraphQL mutations, attachment uploads) and for the local `config add/remove/use` writes: prints the intended mutation to stderr and exits 0 without sending. Reads (GET, GraphQL queries) still run. A command with several mutations stops at, and shows, the first one. Position-independent: `gx --dry-run items set …`, `gx items --dry-run set …` and `gx items set … --dry-run` are equivalent (tested) |
 
 ## Commands
 
@@ -141,6 +141,62 @@ otherwise. `--dry-run` prints the match count and the intended change without
 sending. Automation must pass `--yes` explicitly so destructive intent is
 recorded on the command line. The same gate guards `comments delete`.
 
+### attachments (UNDOCUMENTED uploads endpoint)
+```bash
+gx attachments upload chart.png report.pdf             # → [{file, url, markdown}]
+gx attachments upload chart.png --jq '#.markdown'       # just the Markdown lines
+gx issues create --title "Orders" --body "Weekly" --attach chart.png --attach data.csv
+gx issues edit 123 --attach chart.png                   # no --body: appends to the CURRENT body
+gx issues create --title "Report" --body-file report.md --upload-local-images
+gx comments add 123 --attach chart.png                  # --attach alone is a valid comment body
+gx comments add 123 --file update.md --upload-local-images
+gx comments edit 456789 --attach clip.mp4               # no --body/--file: appends to the current comment
+gx attachments upload chart.png --dry-run               # lists file, size, MIME, repo (+id); uploads nothing
+```
+
+Uploads go to `POST https://uploads.github.com/user-attachments/assets?name=<file>&content_type=<mime>&repository_id=<id>`
+(raw bytes; `Authorization: Bearer`, `Accept: application/json`, `Content-Type: <mime>`) → `201 {"url":"https://github.com/user-attachments/assets/<uuid>"}`.
+The repository id comes from `GET /repos/{owner}/{repo}` (`.id`, cached per run). Same endpoint as the web uploader and `gh … --attach`.
+
+> **Undocumented endpoint.** GitHub does not document this API; it may change or disappear without notice.
+> A `201` without a `url`, or an unexpected `404`, is the first sign — gx reports it rather than guessing.
+
+> **Privacy.** An asset keeps the **repository's visibility**: on a private repo its URL answers 404 without auth
+> and 302 to a signed S3 URL with auth; on a public repo anyone with the URL can fetch it. Do not attach anything
+> to a public repo you would not publish. An asset lives only while a body references its URL — an upload that is
+> never referenced (bare `attachments upload` you don't use, or a write that fails after the upload) is an
+> **orphan**. gx lists orphaned URLs on stderr when the write after an upload fails, so they can be reused.
+
+- **`attachments upload <file>...`**: one row per distinct file (repeats uploaded once). `markdown` is
+  `![<name without extension>](<url>)` for images, the **bare URL** for videos (GitHub renders a URL alone in its
+  paragraph as a player; `[clip.mp4](url)` would only be a link) and `[<name>](<url>)` for other files.
+- **`--attach <file>`** (repeatable) on `issues create`, `issues edit`, `comments add`, `comments edit`: upload, then
+  append one Markdown line per file (each its own paragraph). On `edit` without `--body`/`--body-file`/`--file`,
+  gx reads the current body and appends to it.
+- **`--upload-local-images`** (opt-in, same four commands): scans the body (`--body`/`--body-file`/`--file`) for
+  inline `![alt](path)` whose path is an existing local file — relative to the **body file's directory** for a
+  file, to the **working directory** for `--body` — uploads each distinct file once and replaces the targets
+  (alt and title kept; a video reference becomes the bare URL). Left alone: `http(s)://`, `//host`, `data:` and
+  other scheme URLs, `#fragments`, code fences/spans, `[links](x)`, reference-style `![a][id]`, HTML `<img>`.
+  A local-looking path that does not exist is warned about on stderr and kept. Needs a body (exit 3 otherwise).
+  An `--attach` file the body already references is rewritten in place, not appended.
+- **Types and limits** (GitHub help "Attaching files"), checked client-side before any request — anything else
+  exits **3**: images `png gif jpg jpeg svg bmp tif tiff` ≤ 10 MB; videos `mp4 mov webm` ≤ 100 MB (GitHub caps
+  free plans at 10 MB and answers 422); other documented types ≤ 25 MB (`pdf docx pptx xlsx xls xlsm odt fodt ods
+  fods odp fodp odg fodg odf rtf doc txt md copilotmd csv tsv log json jsonc c cs cpp css drawio dmp html htm java
+  js ipynb patch php cpuprofile pdb py sh sql ts tsx xml yaml yml zip gz tgz debug msg eml mp3 wav`). `.webp` is
+  not on the documented list and is refused. Empty files, directories and missing paths exit 3 too.
+- **Exit codes:** 2 = 401/403, **and 404 on the upload** (the endpoint answers 404 when the token lacks write/push
+  access — the repo itself was resolved just before); 3 = client-side validation, 413/422 from GitHub; 4 = the
+  repository is not found (`GET /repos/...` 404, nothing uploaded); 5 = rate limited after retries; 1 = 5xx /
+  network / missing `url`. No confirmation gate (6 does not apply): every upload is explicitly requested.
+- **Retries:** the upload is a non-idempotent POST — retried only on 429 / 403 + `Retry-After` (rejected, not
+  processed), never on network errors or 5xx, so a retry cannot create a duplicate asset.
+- **`--dry-run`:** the repository lookup (a read) still runs; then gx prints every intended upload (file, size,
+  MIME, `owner/repo` and its id) and stops with exit 0 before uploading and before the issue/comment write.
+- **`--verbose`:** shows the upload URL and headers with `Authorization: Bearer ***REDACTED***`; the token is
+  never printed.
+
 ### comments, labels, search, overview, config, open (REST)
 ```bash
 gx comments add 123 --file context.md
@@ -166,8 +222,8 @@ gx open 123
 |------|---------|
 | 0 | Success |
 | 1 | API/network error |
-| 2 | Auth error (401/403, GraphQL FORBIDDEN/UNAUTHORIZED) |
-| 3 | Validation (400, REST 422/409, GraphQL validation-type errors) |
+| 2 | Auth error (401/403, GraphQL FORBIDDEN/UNAUTHORIZED, 404 on an attachment upload = no write access) |
+| 3 | Validation (400, REST 422/409/413, GraphQL validation-type errors, client-side attachment checks) |
 | 4 | Not found (404, GraphQL NOT_FOUND) |
 | 5 | Rate limited (429, GraphQL RATE_LIMITED) |
 | 6 | Write refused — confirmation required (`write_locked`); re-run with `--yes` |
@@ -177,7 +233,7 @@ gx open 123
 > write (e.g. `gx --dry-run items set … --status Draft`) is **applied**, in any flag position. Check
 > `gx --version` and reinstall from `main` (`make install`) before relying on `--dry-run`.
 
-Fleet-canonical table (`clicore/cierrors.ExitCodeFor`), refined locally in `APIError.ExitCode` for 422/409 and GraphQL error types (GraphQL answers HTTP 200). Auth was `3` before v1.0.0-6 (2c24f5e), now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
+Fleet-canonical table (`clicore/cierrors.ExitCodeFor`), refined locally in `APIError.ExitCode` for 422/409/413, GraphQL error types (GraphQL answers HTTP 200) and the local kinds `validation` (3) and `forbidden` (2). Auth was `3` before v1.0.0-6 (2c24f5e), now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
 
 ## Architecture
 
@@ -187,8 +243,11 @@ internal/
   client/rest.go              REST API + retry/backoff (rate limits, transient 5xx)
   client/graphql.go           GraphQL API: sub-issues, iterations, project fields
   client/errors.go            APIError + ValidationError, ExitCode()
+  client/uploads.go           RepositoryID + UploadAttachment (undocumented user-attachments endpoint)
+  attach/attach.go            Attachment types/MIME/limits (GitHub help page), Markdown rendering
+  attach/references.go        Finds/rewrites local ![alt](path) references (skips URLs and code)
   commands/root.go            Root command, global flags, auth
-  commands/*.go               One file per command group (13 groups)
+  commands/*.go               One file per command group (14 groups)
   config/config.go            TOML config, multi-project, gh auth token reuse
   output/output.go            JSON/table dispatcher, TTY detection
   output/table.go             go-pretty tables, column definitions
@@ -222,3 +281,7 @@ make test     # → go test ./... (unit tests for client retry/error logic + com
 Tests live in `internal/*/`*_test.go` (no network — pure functions plus `httptest` for the
 retry loop and GraphQL envelope handling; `baseURL`/`graphqlURL` are vars so tests redirect
 them). CI (`.github/workflows/ci.yml`) runs build + vet + gofmt + test on push/PR.
+
+The uploads host (`https://uploads.github.com`) is redirected only by `client.OverrideUploadsEndpoint`
+(tests); there is no flag or environment variable for it in the binary. `internal/commands/testdata/`
+holds a 1×1 PNG and a Markdown body for the attachment tests.

@@ -60,20 +60,56 @@ gx iterations list --project-number 1
 
 # Overview (parallel fetch)
 gx overview
+
+# Attachments (undocumented GitHub endpoint, see below)
+gx attachments upload chart.png                       # → url + markdown
+gx comments add 123 --body "Weekly orders" --attach chart.png
+gx issues create --title "Report" --body-file report.md --upload-local-images
 ```
+
+## Attachments
+
+`gx attachments upload <file>...` uploads files the way GitHub's web uploader does and prints, per file,
+`{file, url, markdown}` (JSON when piped, a table on a TTY). `markdown` is `![name](url)` for images, the
+bare URL for videos (renders as a player) and `[name.ext](url)` for other files.
+
+The same upload is built into the write commands `issues create`, `issues edit`, `comments add` and
+`comments edit`:
+
+| Flag | Effect |
+|------|--------|
+| `--attach <file>` (repeatable) | Upload the file and append one Markdown line per file to the body. On `edit` without a new body, appends to the current body. |
+| `--upload-local-images` | Upload every local file referenced as `![alt](path)` in the body (relative to the `--body-file`/`--file` directory, or to the working directory for `--body`), once per distinct file, and replace the paths with the URLs. `http(s)` and other URLs, and code blocks, are left untouched. |
+
+Accepted types and sizes follow GitHub's [Attaching files](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)
+help page — images (png, gif, jpg, jpeg, svg, bmp, tif, tiff) up to 10 MB, videos (mp4, mov, webm) up to
+100 MB (10 MB on free plans), the other documented types (pdf, Office/OpenDocument, txt, md, csv, json,
+code files, zip, gz, …) up to 25 MB. Anything else is refused before any request with exit code 3.
+`--dry-run` lists the intended uploads (file, size, MIME type, repository) and uploads nothing.
+Uploading needs write (push) access to the repository; without it GitHub answers 404 and gx exits 2.
+
+> [!WARNING]
+> The upload endpoint (`POST https://uploads.github.com/user-attachments/assets`) is **not documented** by
+> GitHub and may change without notice.
+
+> [!NOTE]
+> **Privacy.** An uploaded file keeps the repository's visibility: on a private repository only people with
+> access can open it; on a public repository anyone with the URL can. A file lives only while an issue or
+> comment body references its URL — an upload that is never referenced is an orphan.
 
 ## Command Groups
 
 | Group | Subcommands | API |
 |-------|-------------|-----|
-| `issues` | list (issues only, PRs excluded), get, create, edit, close, reopen, assign, timeline, linked-prs, pin/unpin, lock/unlock | REST + GraphQL |
+| `issues` | list (issues only, PRs excluded), get, create, edit (`--attach`, `--upload-local-images` on create/edit), close, reopen, assign, timeline, linked-prs, pin/unpin, lock/unlock | REST + GraphQL |
 | `sub-issues` | list, add, remove, reorder | **GraphQL** |
 | `milestones` | list, get, create, edit, close, reopen, issues | REST |
 | `iterations` | list, current | **GraphQL** |
 | `items` | add, set, clear, archive | **GraphQL** |
 | `board` | list, fields | **GraphQL** |
 | `bulk` | edit, close | REST |
-| `comments` | list, add | REST |
+| `comments` | list, add, edit, delete (`--attach`, `--upload-local-images` on add/edit) | REST |
+| `attachments` | upload | REST (undocumented uploads endpoint) |
 | `labels` | list, create, delete | REST |
 | `search` | (text + filters) | REST |
 | `overview` | (parallel health snapshot) | REST |
