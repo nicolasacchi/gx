@@ -87,7 +87,7 @@ var commentsAddCmd = &cobra.Command{
 	Short: "Add a comment",
 	Long: `Add a comment to an issue from --body or --file.
 
---attach uploads a local file (repeatable) and appends its Markdown; with --attach
+--attach uploads a local image or video (repeatable) and appends its Markdown; with --attach
 the body may be omitted. --upload-local-images uploads the local images and videos referenced
 as ![alt](path) in the body (relative to the --file directory, or to the working
 directory for --body) and replaces the paths with their URLs.

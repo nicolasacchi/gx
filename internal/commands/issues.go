@@ -177,7 +177,7 @@ var issuesCreateCmd = &cobra.Command{
 	Short: "Create an issue",
 	Long: `Create a GitHub issue. Optionally link as sub-issue with --parent.
 
---attach uploads a local file (repeatable) and appends its Markdown to the body;
+--attach uploads a local image or video (repeatable) and appends its Markdown to the body;
 --upload-local-images uploads the local images and videos referenced as ![alt](path) in the body
 (paths relative to the --body-file directory, or to the working directory for
 --body) and replaces the paths with their URLs. See 'gx attachments upload --help'.

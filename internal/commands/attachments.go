@@ -25,7 +25,7 @@ func init() {
 
 	for _, c := range []*cobra.Command{issuesCreateCmd, issuesEditCmd, commentsAddCmd, commentsEditCmd} {
 		c.Flags().StringArrayVar(&attachFiles, "attach", nil,
-			"Upload a local file and append its Markdown to the body (repeatable)")
+			"Upload a local image or video and append its Markdown to the body (repeatable)")
 		c.Flags().BoolVar(&uploadLocalImages, "upload-local-images", false,
 			"Upload local images/videos referenced as ![alt](path) in the body and replace the paths with their URLs")
 	}
@@ -33,34 +33,38 @@ func init() {
 
 var attachmentsCmd = &cobra.Command{
 	Use:   "attachments",
-	Short: "Upload files as GitHub user attachments (undocumented endpoint)",
-	Long: `Upload files the way GitHub's web uploader does and get back their asset URLs.
+	Short: "Upload images and videos as GitHub user attachments (undocumented endpoint)",
+	Long: `Upload images and videos the way GitHub's web uploader does and get back their
+asset URLs.
 
 The endpoint (POST uploads.github.com/user-attachments/assets) is UNDOCUMENTED and
-may change. An asset follows the repository's visibility (on a private repository
-it is only visible to people with access) and lives only while an issue or comment
-body references its URL: an upload that is never referenced is an orphan.`,
+may change. It accepts images and videos only: csv, pdf, Office files and the other
+documents GitHub's web UI can attach are refused (gx exits 3 before uploading), so
+attach those in the web UI.
+
+An asset follows the repository's visibility (on a private repository it is only
+visible to people with access) and lives only while an issue or comment body
+references its URL: an upload that is never referenced is an orphan.`,
 }
 
 var attachmentsUploadCmd = &cobra.Command{
 	Use:   "upload <file>...",
-	Short: "Upload files and print their URL and Markdown",
-	Long: `Upload one or more local files against --owner/--repo and print, per file,
-{file, url, markdown}. markdown is ![name](url) for an image, the bare URL for a
-video (renders as a player on its own line) and [name.ext](url) for other files.
+	Short: "Upload images and videos and print their URL and Markdown",
+	Long: `Upload one or more local images or videos against --owner/--repo and print, per
+file, {file, url, markdown}. markdown is ![name](url) for an image and the bare URL
+for a video (renders as a player on its own line).
 
-Supported types and limits follow GitHub's "Attaching files" help page: images
-(png gif jpg jpeg svg bmp tif tiff) up to 10 MB, videos (mp4 mov webm) up to 100 MB
-(10 MB on free plans, enforced by GitHub), other documented types (pdf, docx, xlsx,
-csv, txt, md, json, zip, …) up to 25 MB. Anything else exits 3 before uploading.
-Only images have been verified live on this endpoint (gh uses it for images and
-videos); if GitHub refuses another type, gx exits 3.
+Accepted: images (png gif jpg jpeg svg bmp tif tiff) up to 10 MB and videos (mp4 mov
+webm) up to 100 MB (10 MB on free plans, enforced by GitHub). Anything else exits 3
+before uploading. The other types on GitHub's "Attaching files" page (csv, pdf, docx,
+xlsx, txt, md, json, zip, …) can be attached only in the GitHub web UI: tested on
+17 Dec 2026, this endpoint answers 422 for them, whatever content type is sent.
 
 The uploads are orphans until a body references them; prefer --attach or
 --upload-local-images on issues create/edit and comments add/edit.
 
 Examples:
-  gx attachments upload chart.png report.pdf
+  gx attachments upload chart.png demo.mp4
   gx attachments upload chart.png --jq '#.markdown'
   gx attachments upload chart.png --dry-run`,
 	Args: cobra.MinimumNArgs(1),
@@ -189,18 +193,13 @@ func planAttachments(body, baseDir string, bodyGiven bool) (*attachPlan, error) 
 				p.refs = append(p.refs, r)
 				continue
 			}
+			// The body, not the command line, names these files. Inspect
+			// accepts only images and videos (by name, before reading a
+			// byte), so a body from elsewhere cannot make gx upload a config
+			// or data file (e.g. a .json or .yml holding credentials).
 			a, err := attach.Inspect(r.Abs)
 			if err != nil {
 				return nil, validationError(fmt.Errorf("body image %s: %w", r.Target, err))
-			}
-			if a.Kind == attach.File {
-				// The body, not the command line, names these files: only
-				// images and videos are read, so a body from elsewhere cannot
-				// make gx upload a config or data file (e.g. a .json or .yml
-				// holding credentials) that ![](...) would not even render.
-				return nil, &client.APIError{Kind: "validation", Detail: fmt.Sprintf(
-					"body image %s is not an image or video (%s): --upload-local-images only uploads images and videos; use --attach for other files",
-					r.Target, a.MIME)}
 			}
 			a.Path = r.Target
 			seen[r.Abs] = true

@@ -58,8 +58,10 @@ func TestInspect(t *testing.T) {
 		{"png", file(t, dir, "chart.png", 100), "image/png", Image, ""},
 		{"upper-case extension", file(t, dir, "PHOTO.JPG", 100), "image/jpeg", Image, ""},
 		{"svg", file(t, dir, "d.svg", 100), "image/svg+xml", Image, ""},
-		{"pdf", file(t, dir, "report.pdf", 100), "application/pdf", File, ""},
-		{"csv", file(t, dir, "data.csv", 100), "text/csv", File, ""},
+		{"tiff", file(t, dir, "scan.tiff", 100), "image/tiff", Image, ""},
+		{"pdf is web-only", file(t, dir, "report.pdf", 100), "", 0, "GitHub's upload API accepts only images and videos"},
+		{"csv is web-only", file(t, dir, "data.csv", 100), "", 0, "attach a .csv file in the GitHub web UI"},
+		{"upper-case web-only extension", file(t, dir, "NOTES.TXT", 100), "", 0, "attach a .txt file in the GitHub web UI"},
 		{"mov video", file(t, dir, "clip.mov", 100), "video/quicktime", Video, ""},
 		{"image at the 10 MB limit", file(t, dir, "max.png", MaxImageBytes), "image/png", Image, ""},
 		{"video over 10 MB is left to GitHub", file(t, dir, "big.mp4", 50<<20), "video/mp4", Video, ""},
@@ -67,7 +69,7 @@ func TestInspect(t *testing.T) {
 		{"executable", file(t, dir, "tool.exe", 100), "", 0, "unsupported attachment type .exe"},
 		{"no extension", file(t, dir, "README", 100), "", 0, "unsupported attachment type (no extension)"},
 		{"image over 10 MB", file(t, dir, "huge.png", MaxImageBytes+1), "", 0, "GitHub accepts images up to 10.0 MB"},
-		{"file over 25 MB", file(t, dir, "huge.zip", MaxFileBytes+1), "", 0, "GitHub accepts files up to 25.0 MB"},
+		{"web-only type is refused before its size is checked", file(t, dir, "huge.zip", 30<<20), "", 0, "accepts only images and videos"},
 		{"video over 100 MB", file(t, dir, "huge.webm", MaxVideoBytes+1), "", 0, "GitHub accepts videos up to 100.0 MB"},
 		{"empty", file(t, dir, "empty.png", 0), "", 0, "is empty"},
 		{"missing", filepath.Join(dir, "nope.png"), "", 0, "no such file"},
@@ -102,13 +104,28 @@ func TestInspect(t *testing.T) {
 func TestInspectAllDropsRepeats(t *testing.T) {
 	dir := t.TempDir()
 	p := file(t, dir, "chart.png", 10)
-	q := file(t, dir, "notes.txt", 10)
+	q := file(t, dir, "clip.mp4", 10)
 	got, err := InspectAll([]string{p, q, filepath.Join(dir, ".", "chart.png")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Name != "chart.png" || got[1].Name != "notes.txt" {
-		t.Fatalf("want chart.png, notes.txt once each, got %+v", got)
+	if len(got) != 2 || got[0].Name != "chart.png" || got[1].Name != "clip.mp4" {
+		t.Fatalf("want chart.png, clip.mp4 once each, got %+v", got)
+	}
+}
+
+// TestWebOnlyAndUploadableAreDisjoint keeps an extension from being both
+// uploadable and refused as web-only.
+func TestWebOnlyAndUploadableAreDisjoint(t *testing.T) {
+	for ext := range webOnly {
+		if _, ok := types[ext]; ok {
+			t.Errorf("%s is both uploadable and web-only", ext)
+		}
+	}
+	for ext, ft := range types {
+		if ft.kind != Image && ft.kind != Video {
+			t.Errorf("%s has kind %v; only images and videos are uploadable", ext, ft.kind)
+		}
 	}
 }
 
@@ -121,7 +138,6 @@ func TestMarkdown(t *testing.T) {
 		{Asset{Name: "orders-by-week.png", Kind: Image}, "![orders-by-week](" + u + ")"},
 		{Asset{Name: "v1.2.chart.jpeg", Kind: Image}, "![v1.2.chart](" + u + ")"},
 		{Asset{Name: "a](evil).png", Kind: Image}, `![a\](evil)](` + u + ")"},
-		{Asset{Name: "report.pdf", Kind: File}, "[report.pdf](" + u + ")"},
 		{Asset{Name: "demo.mp4", Kind: Video}, u},
 	}
 	for _, tc := range cases {
@@ -132,12 +148,12 @@ func TestMarkdown(t *testing.T) {
 }
 
 func TestAppendBlock(t *testing.T) {
-	lines := []string{"![a](u1)", "[b.pdf](u2)"}
+	lines := []string{"![a](u1)", "u2"}
 	cases := []struct{ body, want string }{
-		{"", "![a](u1)\n\n[b.pdf](u2)"},
-		{"  \n", "![a](u1)\n\n[b.pdf](u2)"},
-		{"Weekly orders", "Weekly orders\n\n![a](u1)\n\n[b.pdf](u2)"},
-		{"Weekly orders\n\n\n", "Weekly orders\n\n![a](u1)\n\n[b.pdf](u2)"},
+		{"", "![a](u1)\n\nu2"},
+		{"  \n", "![a](u1)\n\nu2"},
+		{"Weekly orders", "Weekly orders\n\n![a](u1)\n\nu2"},
+		{"Weekly orders\n\n\n", "Weekly orders\n\n![a](u1)\n\nu2"},
 	}
 	for _, tc := range cases {
 		if got := AppendBlock(tc.body, lines); got != tc.want {

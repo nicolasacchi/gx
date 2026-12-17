@@ -143,9 +143,9 @@ recorded on the command line. The same gate guards `comments delete`.
 
 ### attachments (UNDOCUMENTED uploads endpoint)
 ```bash
-gx attachments upload chart.png report.pdf             # → [{file, url, markdown}]
+gx attachments upload chart.png demo.mp4               # → [{file, url, markdown}]
 gx attachments upload chart.png --jq '#.markdown'       # just the Markdown lines
-gx issues create --title "Orders" --body "Weekly" --attach chart.png --attach data.csv
+gx issues create --title "Orders" --body "Weekly" --attach chart.png --attach trend.png
 gx issues edit 123 --attach chart.png                   # no --body: appends to the CURRENT body
 gx issues create --title "Report" --body-file report.md --upload-local-images
 gx comments add 123 --attach chart.png                  # --attach alone is a valid comment body
@@ -162,10 +162,13 @@ the verified recipe above sends the MIME type, and both are accepted).
 
 > **Undocumented endpoint.** GitHub does not document this API; it may change or disappear without notice.
 > A `201` without a `url`, or an unexpected `404`, is the first sign — gx reports it rather than guessing.
-> **Verified live: images only** (PNG charts, 17 Dec 2026); gh uses the endpoint for images and videos. The non-media
-> types below are on GitHub's list for the web UI, which stores such files under `/user-attachments/files/…`
-> through a different flow: whether this endpoint accepts them is **unverified**. If GitHub refuses one, gx
-> reports GitHub's message and exits 3; nothing is written.
+> **Images and videos only — verified live 17 Dec 2026** on a private repo: png, jpg, gif, svg and mp4 accepted
+> (each download byte-identical); csv, tsv, txt, md, json, pdf, zip, gz, xlsx, docx and pptx all `422 Validation
+> Failed (content_type is not included in the list of allowed content types)`. A csv was refused even with
+> `content_type=application/octet-stream` and `text/plain`, so no client change can add it. The web UI attaches
+> those types through a different, browser-session flow (stored under `/user-attachments/files/<id>/<name>`),
+> not reachable with a token. gx therefore refuses them client-side (`webOnly` in `internal/attach/attach.go`,
+> exit 3, message pointing to the web UI) before any request — an earlier `--attach` image is never left orphaned.
 
 > **Privacy.** An asset keeps the **repository's visibility**: on a private repo its URL answers 404 without auth
 > and 302 to a signed S3 URL with auth; on a public repo anyone with the URL can fetch it. Do not attach anything
@@ -174,8 +177,8 @@ the verified recipe above sends the MIME type, and both are accepted).
 > **orphan**. gx lists orphaned URLs on stderr when the write after an upload fails, so they can be reused.
 
 - **`attachments upload <file>...`**: one row per distinct file (repeats uploaded once). `markdown` is
-  `![<name without extension>](<url>)` for images, the **bare URL** for videos (GitHub renders a URL alone in its
-  paragraph as a player; `[clip.mp4](url)` would only be a link) and `[<name>](<url>)` for other files.
+  `![<name without extension>](<url>)` for images and the **bare URL** for videos (GitHub renders a URL alone in its
+  paragraph as a player; `[clip.mp4](url)` would only be a link).
 - **`--attach <file>`** (repeatable) on `issues create`, `issues edit`, `comments add`, `comments edit`: upload, then
   append one Markdown line per file (each its own paragraph). On `edit` without `--body`/`--body-file`/`--file`,
   gx reads the current body and appends to it.
@@ -183,7 +186,7 @@ the verified recipe above sends the MIME type, and both are accepted).
   inline `![alt](path)` whose path is an existing local file — relative to the **body file's directory** for a
   file, to the **working directory** for `--body` — uploads each distinct file once and replaces the targets
   (alt and title kept; a video reference becomes the bare URL). **Images and videos only:** any other type
-  referenced as `![…](path)` exits 3 before any request (use `--attach`). The **body** chooses which local files
+  referenced as `![…](path)` exits 3 before any request, by name, before a byte is read. The **body** chooses which local files
   are read (absolute and `../` paths included), so use it on bodies you wrote or reviewed; each upload is echoed
   on stderr. Left alone: `http(s)://`, `//host`, `data:` and other scheme URLs, `#fragments`, fenced code (also
   inside `>` quotes and list items), code spans, HTML comments, `[links](x)`, reference-style `![a][id]`, HTML
@@ -193,11 +196,11 @@ the verified recipe above sends the MIME type, and both are accepted).
   place, not appended.
 - **Types and limits** (GitHub help "Attaching files"), checked client-side before any request — anything else
   exits **3**: images `png gif jpg jpeg svg bmp tif tiff` ≤ 10 MB; videos `mp4 mov webm` ≤ 100 MB (GitHub caps
-  free plans at 10 MB and answers 422); other documented types ≤ 25 MB (`pdf docx pptx xlsx xls xlsm odt fodt ods
+  free plans at 10 MB and answers 422). The other documented types (`pdf docx pptx xlsx xls xlsm odt fodt ods
   fods odp fodp odg fodg odf rtf doc txt md copilotmd csv tsv log json jsonc c cs cpp css drawio dmp html htm java
-  js ipynb patch php cpuprofile pdb py sh sql ts tsx xml yaml yml zip gz tgz debug msg eml mp3 wav`; see the
-  unverified note above). `.webp` is not on the documented list and is refused, although `gh --attach` sends it to
-  this endpoint. Empty files, directories and missing paths exit 3 too. A symlink must point to a file of the same
+  js ipynb patch php cpuprofile pdb py sh sql ts tsx xml yaml yml zip gz tgz debug msg eml mp3 wav`) are web-UI
+  only (see the note above) and exit 3 with a message saying so. `.webp` is not on the documented list and is
+  refused, although `gh --attach` sends it to this endpoint. Empty files, directories and missing paths exit 3 too. A symlink must point to a file of the same
   kind by extension (a `chart.png` linking to `~/.ssh/id_rsa` exits 3); the MIME type then follows the target.
 - **Exit codes:** 2 = 401/403, **and 404 on the upload** (the endpoint answers 404 when the token lacks write/push
   access — the repo itself was resolved just before); 3 = client-side validation, 413/422 from GitHub; 4 = the
@@ -258,7 +261,7 @@ internal/
   client/graphql.go           GraphQL API: sub-issues, iterations, project fields
   client/errors.go            APIError + ValidationError, ExitCode()
   client/uploads.go           RepositoryID + UploadAttachment (undocumented user-attachments endpoint)
-  attach/attach.go            Attachment types/MIME/limits (GitHub help page), Markdown rendering
+  attach/attach.go            Uploadable types (images, videos), web-only types, MIME/limits, Markdown rendering
   attach/references.go        Finds/rewrites local ![alt](path) references (skips URLs and code)
   commands/root.go            Root command, global flags, auth
   commands/*.go               One file per command group (14 groups)

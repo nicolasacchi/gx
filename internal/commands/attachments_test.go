@@ -141,7 +141,8 @@ func symlink(t *testing.T, target, link string) string {
 func TestAttachmentsUpload(t *testing.T) {
 	dir := t.TempDir()
 	png := writeFile(t, dir, "orders-by-week.png", "\x89PNG fake")
-	pdf := writeFile(t, dir, "report.pdf", "%PDF-1.7 fake")
+	mp4 := writeFile(t, dir, "clip.mp4", "ftypmp42 fake")
+	csv := writeFile(t, dir, "data.csv", "a,b\n1,2\n")
 	webp := writeFile(t, dir, "chart.webp", "RIFF fake")
 	huge := filepath.Join(dir, "huge.png")
 	f, _ := os.Create(huge)
@@ -157,13 +158,14 @@ func TestAttachmentsUpload(t *testing.T) {
 		wantRepoGet int
 		wantOut     []string
 		wantStderr  []string
+		wantErr     string
 	}{
-		{name: "success: image and pdf", args: []string{png, pdf}, wantUploads: 2, wantRepoGet: 1,
+		{name: "success: image and video", args: []string{png, mp4}, wantUploads: 2, wantRepoGet: 1,
 			wantOut: []string{
 				`"file": "` + png + `"`,
 				`"url": "https://github.com/user-attachments/assets/1-orders-by-week.png"`,
 				`"markdown": "![orders-by-week](https://github.com/user-attachments/assets/1-orders-by-week.png)"`,
-				`"markdown": "[report.pdf](https://github.com/user-attachments/assets/2-report.pdf)"`,
+				`"markdown": "https://github.com/user-attachments/assets/2-clip.mp4"`,
 			}},
 		{name: "same file twice uploads once", args: []string{png, png}, wantUploads: 1, wantRepoGet: 1},
 		{name: "401 is an auth error", args: []string{png}, setup: func(a *attachAPI) { a.upStatus = 401 }, wantExit: 2, wantRepoGet: 1},
@@ -172,9 +174,11 @@ func TestAttachmentsUpload(t *testing.T) {
 		{name: "oversize refused before any request", args: []string{huge}, wantExit: 3,
 			wantStderr: nil},
 		{name: "unknown type refused before any request", args: []string{png, webp}, wantExit: 3},
+		{name: "csv refused before any request, pointing to the web UI", args: []string{png, csv}, wantExit: 3,
+			wantErr: "attach a .csv file in the GitHub web UI"},
 		{name: "missing file refused before any request", args: []string{filepath.Join(dir, "nope.png")}, wantExit: 3},
-		{name: "dry-run lists the uploads and sends nothing", args: []string{png, pdf, "--dry-run"}, wantRepoGet: 1,
-			wantStderr: []string{"--dry-run: would upload 2 file(s) to o/r (repository id 4242)", png + "  9 bytes  image/png", pdf + "  13 bytes  application/pdf"}},
+		{name: "dry-run lists the uploads and sends nothing", args: []string{png, mp4, "--dry-run"}, wantRepoGet: 1,
+			wantStderr: []string{"--dry-run: would upload 2 file(s) to o/r (repository id 4242)", png + "  9 bytes  image/png", mp4 + "  13 bytes  video/mp4"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -196,6 +200,9 @@ func TestAttachmentsUpload(t *testing.T) {
 			if got := api.count("GET /repos/o/r"); got != tc.wantRepoGet {
 				t.Fatalf("repo lookups %d want %d (requests %v)", got, tc.wantRepoGet, api.requests)
 			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("error %v lacks %q", err, tc.wantErr)
+			}
 			if tc.wantExit == 3 && tc.setup == nil && len(api.requests) != 0 {
 				t.Fatalf("client-side validation must fail before any request, got %v", api.requests)
 			}
@@ -216,11 +223,11 @@ func TestAttachmentsUpload(t *testing.T) {
 func TestAttachAndUploadLocalImagesOnWrites(t *testing.T) {
 	dir := t.TempDir()
 	chart := writeFile(t, dir, "chart.png", "\x89PNG fake")
-	pdf := writeFile(t, dir, "report.pdf", "%PDF fake")
+	mp4 := writeFile(t, dir, "clip.mp4", "ftyp fake")
 	bodyFile := writeFile(t, dir, "body.md", "Weekly orders:\n\n![orders](chart.png)\n\nAgain: ![again](./chart.png \"t\")\n\n"+
 		"Remote: ![logo](https://example.com/logo.png) and ![old](http://example.com/a.png)\n")
 	u1 := "https://github.com/user-attachments/assets/1-chart.png"
-	u2 := "https://github.com/user-attachments/assets/2-report.pdf"
+	u2 := "https://github.com/user-attachments/assets/2-clip.mp4"
 
 	cases := []struct {
 		name        string
@@ -236,9 +243,9 @@ func TestAttachAndUploadLocalImagesOnWrites(t *testing.T) {
 		noRequests  bool // nothing at all reaches GitHub, not even a read
 	}{
 		{name: "issues create --attach appends to --body",
-			args:     []string{"issues", "create", "--title", "T", "--body", "Weekly orders", "--attach", chart, "--attach", pdf},
-			writeKey: "POST /repos/o/r/issues", wantBody: "Weekly orders\n\n![chart](" + u1 + ")\n\n[report.pdf](" + u2 + ")",
-			wantUploads: []string{"chart.png", "report.pdf"}},
+			args:     []string{"issues", "create", "--title", "T", "--body", "Weekly orders", "--attach", chart, "--attach", mp4},
+			writeKey: "POST /repos/o/r/issues", wantBody: "Weekly orders\n\n![chart](" + u1 + ")\n\n" + u2,
+			wantUploads: []string{"chart.png", "clip.mp4"}},
 		{name: "issues edit --attach without a body appends to the current body",
 			args:     []string{"issues", "edit", "123", "--attach", chart},
 			writeKey: "PATCH /repos/o/r/issues/123", wantBody: "Existing body\n\n![chart](" + u1 + ")",
@@ -248,9 +255,9 @@ func TestAttachAndUploadLocalImagesOnWrites(t *testing.T) {
 			writeKey: "POST /repos/o/r/issues/123/comments", wantBody: "![chart](" + u1 + ")",
 			wantUploads: []string{"chart.png"}},
 		{name: "comments edit --attach without a body appends to the current comment",
-			args:     []string{"comments", "edit", "555", "--attach", pdf},
-			writeKey: "PATCH /repos/o/r/issues/comments/555", wantBody: "Old comment\n\n[report.pdf](https://github.com/user-attachments/assets/1-report.pdf)",
-			wantUploads: []string{"report.pdf"}},
+			args:     []string{"comments", "edit", "555", "--attach", mp4},
+			writeKey: "PATCH /repos/o/r/issues/comments/555", wantBody: "Old comment\n\nhttps://github.com/user-attachments/assets/1-clip.mp4",
+			wantUploads: []string{"clip.mp4"}},
 		{name: "--upload-local-images: two references to one file, one upload; URLs untouched",
 			args:     []string{"comments", "add", "123", "--file", bodyFile, "--upload-local-images"},
 			writeKey: "POST /repos/o/r/issues/123/comments",
@@ -258,11 +265,11 @@ func TestAttachAndUploadLocalImagesOnWrites(t *testing.T) {
 				"Remote: ![logo](https://example.com/logo.png) and ![old](http://example.com/a.png)\n",
 			wantUploads: []string{"chart.png"}},
 		{name: "--upload-local-images + --attach of the same file: rewritten, not appended",
-			args:     []string{"issues", "create", "--title", "T", "--body-file", bodyFile, "--upload-local-images", "--attach", chart, "--attach", pdf},
+			args:     []string{"issues", "create", "--title", "T", "--body-file", bodyFile, "--upload-local-images", "--attach", chart, "--attach", mp4},
 			writeKey: "POST /repos/o/r/issues",
 			wantBody: "Weekly orders:\n\n![orders](" + u1 + ")\n\nAgain: ![again](" + u1 + " \"t\")\n\n" +
-				"Remote: ![logo](https://example.com/logo.png) and ![old](http://example.com/a.png)\n\n[report.pdf](" + u2 + ")",
-			wantUploads: []string{"chart.png", "report.pdf"}},
+				"Remote: ![logo](https://example.com/logo.png) and ![old](http://example.com/a.png)\n\n" + u2,
+			wantUploads: []string{"chart.png", "clip.mp4"}},
 		{name: "--upload-local-images with --body resolves against the working directory",
 			args: []string{"issues", "edit", "123", "--body", "See ![c](chart.png) and ![m](missing.png)", "--upload-local-images"}, chdir: dir,
 			writeKey: "PATCH /repos/o/r/issues/123", wantBody: "See ![c](" + u1 + ") and ![m](missing.png)",
@@ -283,6 +290,9 @@ func TestAttachAndUploadLocalImagesOnWrites(t *testing.T) {
 			wantUploads: []string{"chart.png"}},
 		{name: "--attach of an unsupported type fails before any request",
 			args: []string{"issues", "create", "--title", "T", "--attach", writeFile(t, dir, "x.exe", "MZ")}, wantExit: 3, noWrites: true},
+		{name: "--attach of a csv after an image: nothing uploaded, no issue, no request",
+			args:     []string{"issues", "create", "--title", "T", "--attach", chart, "--attach", writeFile(t, dir, "moves.csv", "a,b\n")},
+			wantExit: 3, noWrites: true, noRequests: true},
 		{name: "dry-run: no upload, no issue",
 			args: []string{"issues", "create", "--title", "T", "--attach", chart, "--dry-run"}, noWrites: true,
 			wantStderr: "--dry-run: would upload 1 file(s) to o/r (repository id 4242)"},

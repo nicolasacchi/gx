@@ -69,30 +69,36 @@ gx issues create --title "Report" --body-file report.md --upload-local-images
 
 ## Attachments
 
-`gx attachments upload <file>...` uploads files the way GitHub's web uploader does and prints, per file,
-`{file, url, markdown}` (JSON when piped, a table on a TTY). `markdown` is `![name](url)` for images, the
-bare URL for videos (renders as a player) and `[name.ext](url)` for other files.
+`gx attachments upload <file>...` uploads **images and videos** the way GitHub's web uploader does and prints,
+per file, `{file, url, markdown}` (JSON when piped, a table on a TTY). `markdown` is `![name](url)` for images
+and the bare URL for videos (renders as a player).
 
 The same upload is built into the write commands `issues create`, `issues edit`, `comments add` and
 `comments edit`:
 
 | Flag | Effect |
 |------|--------|
-| `--attach <file>` (repeatable) | Upload the file and append one Markdown line per file to the body. On `edit` without a new body, appends to the current body. |
-| `--upload-local-images` | Upload every local **image or video** referenced as `![alt](path)` in the body (relative to the `--body-file`/`--file` directory, or to the working directory for `--body`), once per distinct file, and replace the paths with the URLs. Any other type referenced that way exits 3 (use `--attach`). `http(s)` and other URLs, fenced code (also in quotes and lists), code spans and HTML comments are left untouched; indented 4-space code blocks are not detected. The body chooses which local files are read: use it on bodies you wrote or reviewed. |
+| `--attach <file>` (repeatable) | Upload the image or video and append one Markdown line per file to the body. On `edit` without a new body, appends to the current body. |
+| `--upload-local-images` | Upload every local **image or video** referenced as `![alt](path)` in the body (relative to the `--body-file`/`--file` directory, or to the working directory for `--body`), once per distinct file, and replace the paths with the URLs. Any other type referenced that way exits 3. `http(s)` and other URLs, fenced code (also in quotes and lists), code spans and HTML comments are left untouched; indented 4-space code blocks are not detected. The body chooses which local files are read: use it on bodies you wrote or reviewed. |
 
-Accepted types and sizes follow GitHub's [Attaching files](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)
-help page — images (png, gif, jpg, jpeg, svg, bmp, tif, tiff) up to 10 MB, videos (mp4, mov, webm) up to
-100 MB (10 MB on free plans), the other documented types (pdf, Office/OpenDocument, txt, md, csv, json,
-code files, zip, gz, …) up to 25 MB. Anything else is refused before any request with exit code 3.
+Accepted: images (png, gif, jpg, jpeg, svg, bmp, tif, tiff) up to 10 MB and videos (mp4, mov, webm) up to
+100 MB (10 MB on free plans), as on GitHub's [Attaching files](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)
+help page. Anything else is refused before any request with exit code 3.
+
+**CSV, PDF, Office files and the other documents** on that help page can be attached **only in the GitHub web
+UI** (drag the file into the comment box; it is stored under `github.com/user-attachments/files/…` through a
+browser-session flow). The upload API refuses them: tested on 17 Dec 2026, csv, tsv, txt, md, json, pdf, zip,
+gz, xlsx, docx and pptx all answered `422 content_type is not included in the list of allowed content types`,
+and a csv was refused even sent as `application/octet-stream` or `text/plain`. gx refuses them up front, with
+a message pointing to the web UI, so an earlier `--attach` image is never left uploaded and unused. For a short
+table, paste it into the body as Markdown or a fenced code block.
 `--dry-run` lists the intended uploads (file, size, MIME type, repository) and uploads nothing.
 Uploading needs write (push) access to the repository; without it GitHub answers 404 and gx exits 2.
 
 > [!WARNING]
 > The upload endpoint (`POST https://uploads.github.com/user-attachments/assets`) is **not documented** by
-> GitHub and may change without notice. It has been verified live with images only; `gh --attach` uses it for
-> images and videos. Whether it accepts the other documented types (pdf, csv, …) is unverified: if GitHub
-> refuses one, gx exits 3 and writes nothing.
+> GitHub and may change without notice. Verified live on 17 Dec 2026 with png, jpg, gif, svg and mp4 (each
+> download byte-identical to the original); `gh --attach` uses it for images and videos too.
 
 > [!NOTE]
 > **Privacy.** An uploaded file keeps the repository's visibility: on a private repository only people with
@@ -111,7 +117,7 @@ Uploading needs write (push) access to the repository; without it GitHub answers
 | `board` | list, fields | **GraphQL** |
 | `bulk` | edit, close | REST |
 | `comments` | list, add, edit, delete (`--attach`, `--upload-local-images` on add/edit) | REST |
-| `attachments` | upload | REST (undocumented uploads endpoint) |
+| `attachments` | upload (images and videos only) | REST (undocumented uploads endpoint) |
 | `labels` | list, create, delete | REST |
 | `search` | (text + filters) | REST |
 | `overview` | (parallel health snapshot) | REST |
