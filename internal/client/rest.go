@@ -19,31 +19,38 @@ import (
 var baseURL = "https://api.github.com"
 
 const (
-	timeout    = 30 * time.Second
-	maxRetries = 3
-	maxBackoff = 60 * time.Second
+	timeout       = 30 * time.Second
+	uploadTimeout = 10 * time.Minute
+	maxRetries    = 3
+	maxBackoff    = 60 * time.Second
 )
 
 // Client talks to both GitHub REST and GraphQL APIs.
 type Client struct {
-	http    *http.Client
-	token   string
-	owner   string
-	repo    string
-	verbose bool
-	dryRun  bool
+	http       *http.Client
+	uploadHTTP *http.Client // long timeout: attachment bodies can be 100 MB
+	token      string
+	owner      string
+	repo       string
+	verbose    bool
+	dryRun     bool
+	repoID     int64 // cached numeric repository id (RepositoryID)
 }
 
 // New creates a GitHub API client.
 func New(token, owner, repo string, verbose bool) *Client {
 	return &Client{
-		http:    &http.Client{Timeout: timeout},
-		token:   token,
-		owner:   owner,
-		repo:    repo,
-		verbose: verbose,
+		http:       &http.Client{Timeout: timeout},
+		uploadHTTP: &http.Client{Timeout: uploadTimeout},
+		token:      token,
+		owner:      owner,
+		repo:       repo,
+		verbose:    verbose,
 	}
 }
+
+// DryRun reports whether the client refuses state-changing requests.
+func (c *Client) DryRun() bool { return c.dryRun }
 
 // SetDryRun makes the client refuse every state-changing request: instead of
 // sending it, the client prints the intended mutation to stderr and returns
@@ -56,13 +63,38 @@ func (c *Client) Owner() string { return c.owner }
 // Repo returns the configured repository name.
 func (c *Client) Repo() string { return c.repo }
 
-func (c *Client) setHeaders(req *http.Request) {
+func (c *Client) setHeaders(req *http.Request, r request) {
 	req.Header.Set("Authorization", "Bearer "+c.token)
+	if r.raw {
+		// Attachment upload: the verified recipe sends no API version header.
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Content-Type", r.contentType)
+		return
+	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
 	if req.Method == http.MethodPost || req.Method == http.MethodPatch || req.Method == http.MethodDelete {
 		req.Header.Set("Content-Type", "application/json")
 	}
+}
+
+// request is one HTTP call through send's chokepoint.
+type request struct {
+	method string
+	url    string
+	body   []byte
+	// readOnlyPost marks a POST that only reads (GraphQL queries) so it may be
+	// retried like a GET; write marks a state-changing request, which
+	// --dry-run never sends.
+	readOnlyPost bool
+	write        bool
+	// raw marks a binary attachment upload: body is the file's bytes, sent
+	// with contentType on the long-timeout client and never echoed.
+	raw         bool
+	contentType string
+	// dryRunNote, when set, replaces the default "would METHOD URL + body"
+	// notice (used for uploads, whose body is binary).
+	dryRunNote string
 }
 
 func (c *Client) repoPath(path string) string {
@@ -74,9 +106,10 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body any)
 	return c.send(ctx, method, rawURL, body, false, method != http.MethodGet && method != http.MethodHead)
 }
 
-// send is the single chokepoint for every HTTP request. readOnlyPost marks a
-// POST that only reads (GraphQL queries) so it may be retried like a GET;
-// write marks a state-changing request, which --dry-run never sends.
+// send marshals a JSON body and passes the request to do, the single
+// chokepoint for every HTTP request. readOnlyPost marks a POST that only reads
+// (GraphQL queries) so it may be retried like a GET; write marks a
+// state-changing request, which --dry-run never sends.
 func (c *Client) send(ctx context.Context, method, rawURL string, body any, readOnlyPost, write bool) (json.RawMessage, error) {
 	// Marshal the body once so it can be re-buffered on each retry attempt
 	// (an io.Reader is consumed by the first send).
@@ -92,12 +125,27 @@ func (c *Client) send(ctx context.Context, method, rawURL string, body any, read
 			bodyBytes = b
 		}
 	}
+	return c.do(ctx, request{method: method, url: rawURL, body: bodyBytes, readOnlyPost: readOnlyPost, write: write})
+}
 
-	if write && c.dryRun {
+// do is the single chokepoint for every HTTP request: the dry-run guard, the
+// retry policy and the verbose log all live here.
+func (c *Client) do(ctx context.Context, r request) (json.RawMessage, error) {
+	method, rawURL, bodyBytes := r.method, r.url, r.body
+
+	if r.write && c.dryRun {
+		if r.dryRunNote != "" {
+			fmt.Fprintf(os.Stderr, "--dry-run: would %s\n", r.dryRunNote)
+			return nil, ErrDryRun
+		}
 		return nil, c.dryRunStop(method, rawURL, bodyBytes)
 	}
 
-	safeToRetry := idempotent(method) || readOnlyPost
+	httpClient := c.http
+	if r.raw {
+		httpClient = c.uploadHTTP
+	}
+	safeToRetry := idempotent(method) || r.readOnlyPost
 
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
@@ -110,13 +158,18 @@ func (c *Client) send(ctx context.Context, method, rawURL string, body any, read
 		if err != nil {
 			return nil, err
 		}
-		c.setHeaders(req)
+		c.setHeaders(req, r)
 
 		if c.verbose {
 			fmt.Fprintf(os.Stderr, "→ %s %s\n", method, rawURL)
+			if r.raw {
+				// Never log the token: the Authorization value is redacted.
+				fmt.Fprintf(os.Stderr, "  Authorization: Bearer %s, Accept: %s, Content-Type: %s, body: %d bytes\n",
+					redactedMarker, req.Header.Get("Accept"), req.Header.Get("Content-Type"), len(bodyBytes))
+			}
 		}
 
-		resp, err := c.http.Do(req)
+		resp, err := httpClient.Do(req)
 		if err != nil {
 			// Transient network error (conn reset/refused, EOF). Retried only when
 			// the request is idempotent or a read-only POST; otherwise it may have
@@ -285,6 +338,9 @@ func idempotent(method string) bool {
 // client is in dry-run mode. The intended mutation has already been printed;
 // the CLI entry point treats it as success (exit 0).
 var ErrDryRun = errors.New("dry-run: mutation not sent")
+
+// redactedMarker stands in for the token in verbose output.
+const redactedMarker = "***REDACTED***"
 
 func (c *Client) dryRunStop(method, target string, body []byte) error {
 	fmt.Fprintf(os.Stderr, "--dry-run: would %s %s\n", method, target)

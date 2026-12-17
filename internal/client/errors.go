@@ -32,7 +32,9 @@ type APIError struct {
 	GraphQLType string
 
 	// Kind classifies non-transport errors raised before/around a request.
-	// Empty for ordinary GitHub API failures. Currently: "write_locked".
+	// Empty for ordinary GitHub API failures. Currently: "write_locked" (6),
+	// "validation" (3, client-side checks) and "forbidden" (2, a status the
+	// endpoint uses to mean missing permission).
 	Kind   string
 	Detail string // human-readable reason (used when StatusCode == 0)
 	Hint   string // actionable next step, appended to Error()
@@ -86,12 +88,23 @@ func validationDetail(v ValidationError) string {
 // ExitCode delegates to the fleet-canonical table (auth=2, validation=3,
 // not_found=4, rate_limited=5, write_locked=6, async_timeout=7, else 1).
 //
-// GitHub-specific refinements: REST 422/409 are validation failures (3), and
-// GraphQL errors (HTTP 200) are mapped from their error type.
+// GitHub-specific refinements: REST 422/409/413 are validation failures (3),
+// GraphQL errors (HTTP 200) are mapped from their error type, and the local
+// kinds "validation" (3) and "forbidden" (2) win over the status.
 func (e *APIError) ExitCode() int {
+	switch e.Kind {
+	case "validation":
+		// Client-side validation (e.g. an attachment of an unsupported type or
+		// over GitHub's size limit), refused before anything is sent.
+		return 3
+	case "forbidden":
+		// A status that GitHub uses to mean "no permission" on a given
+		// endpoint (the attachment upload answers 404 without write access).
+		return 2
+	}
 	if e.Kind == "" {
 		switch e.StatusCode {
-		case 422, 409:
+		case 422, 409, 413:
 			return 3
 		case 200:
 			if code := graphQLExitCode(e.GraphQLType); code != 0 {

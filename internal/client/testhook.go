@@ -8,3 +8,12 @@ func OverrideEndpoints(rest, graphql string) func() {
 	baseURL, graphqlURL = rest, graphql
 	return func() { baseURL, graphqlURL = origRest, origGraphQL }
 }
+
+// OverrideUploadsEndpoint redirects the attachment upload host (normally
+// https://uploads.github.com) and returns a function that restores it. Tests
+// only: there is no flag or environment variable for it in the binary.
+func OverrideUploadsEndpoint(uploads string) func() {
+	orig := uploadsURL
+	uploadsURL = uploads
+	return func() { uploadsURL = orig }
+}

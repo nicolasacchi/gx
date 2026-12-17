@@ -177,9 +177,16 @@ var issuesCreateCmd = &cobra.Command{
 	Short: "Create an issue",
 	Long: `Create a GitHub issue. Optionally link as sub-issue with --parent.
 
+--attach uploads a local file (repeatable) and appends its Markdown to the body;
+--upload-local-images uploads the local files referenced as ![alt](path) in the body
+(paths relative to the --body-file directory, or to the working directory for
+--body) and replaces the paths with their URLs. See 'gx attachments upload --help'.
+
 Examples:
   gx issues create --title "Fix login bug" --type "Bug" --label "type:bug"
-  gx issues create --title "Phase 1" --type "Task" --milestone "CoMarketing" --parent 456`,
+  gx issues create --title "Phase 1" --type "Task" --milestone "CoMarketing" --parent 456
+  gx issues create --title "Chart" --body "Weekly orders" --attach chart.png
+  gx issues create --title "Report" --body-file report.md --upload-local-images`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient(cmd)
 		if err != nil {
@@ -194,12 +201,15 @@ Examples:
 			}
 			body = string(content)
 		}
+		// Validate attachments locally before any request; upload them last,
+		// right before the write, so an earlier failure leaves no orphans.
+		plan, err := planAttachments(body, bodyBaseDir(issueBodyFile), cmd.Flags().Changed("body") || issueBodyFile != "")
+		if err != nil {
+			return err
+		}
 
 		fields := map[string]any{
 			"title": issueTitle,
-		}
-		if body != "" {
-			fields["body"] = body
 		}
 		if len(issueLabel) > 0 {
 			fields["labels"] = issueLabel
@@ -219,8 +229,16 @@ Examples:
 			fields["milestone"] = milestoneNum
 		}
 
+		if body, err = plan.apply(c, body); err != nil {
+			return err
+		}
+		if body != "" {
+			fields["body"] = body
+		}
+
 		data, err := c.Post(context.Background(), "issues", fields)
 		if err != nil {
+			plan.warnOrphans()
 			return err
 		}
 
@@ -292,7 +310,9 @@ Examples:
   gx issues edit 123 --body-file notes.md --milestone "v2.1"
   gx issues edit 123 --assignee alice --assignee bob       # replace assignee set
   gx issues edit 123 --add-assignee carol --remove-assignee bob
-  gx issues edit 123 --state closed --add-label "done"`,
+  gx issues edit 123 --state closed --add-label "done"
+  gx issues edit 123 --attach chart.png               # append to the current body
+  gx issues edit 123 --body-file report.md --upload-local-images`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient(cmd)
@@ -311,6 +331,11 @@ Examples:
 				return fmt.Errorf("read body file: %w", err)
 			}
 			body = string(content)
+		}
+		bodyGiven := cmd.Flags().Changed("body") || issueBodyFile != ""
+		plan, err := planAttachments(body, bodyBaseDir(issueBodyFile), bodyGiven)
+		if err != nil {
+			return err
 		}
 		if body != "" {
 			fields["body"] = body
@@ -341,8 +366,30 @@ Examples:
 			fields["assignees"] = issueAssignees
 		}
 
+		if plan != nil {
+			// --attach with no new body appends to the issue's current body.
+			if !bodyGiven {
+				current, err := c.Get(context.Background(), "issues/"+args[0], nil)
+				if err != nil {
+					return err
+				}
+				var issue struct {
+					Body string `json:"body"`
+				}
+				if err := json.Unmarshal(current, &issue); err != nil {
+					return fmt.Errorf("read the current body of #%s: %w", args[0], err)
+				}
+				body = issue.Body
+			}
+			if body, err = plan.apply(c, body); err != nil {
+				return err
+			}
+			fields["body"] = body
+		}
+
 		if len(fields) > 0 {
 			if _, err := c.Patch(context.Background(), "issues/"+args[0], fields); err != nil {
+				plan.warnOrphans()
 				return err
 			}
 		}

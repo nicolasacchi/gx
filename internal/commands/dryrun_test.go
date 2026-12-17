@@ -36,6 +36,13 @@ func newRecordingServer(t *testing.T) *dryRunRecorder {
 			restHandler(w, req)
 			return
 		}
+		if strings.Contains(req.URL.Path, "user-attachments") {
+			// any request to the uploads host is an upload, i.e. a write
+			rec.add(req.Method + " " + req.URL.Path)
+			w.WriteHeader(http.StatusCreated)
+			io.WriteString(w, `{"url":"https://github.com/user-attachments/assets/x"}`)
+			return
+		}
 		b, _ := io.ReadAll(req.Body)
 		q := string(b)
 		// the JSON-encoded document starts with {"query":"... ; detect a mutation operation
@@ -50,7 +57,8 @@ func newRecordingServer(t *testing.T) *dryRunRecorder {
 			`"node":{"projectItems":{"nodes":[{"id":"I1","project":{"id":"X"}}]}}}}`)
 	}))
 	restore := client.OverrideEndpoints(srv.URL, srv.URL)
-	t.Cleanup(func() { restore(); srv.Close() })
+	restoreUploads := client.OverrideUploadsEndpoint(srv.URL)
+	t.Cleanup(func() { restore(); restoreUploads(); srv.Close() })
 	return rec
 }
 
@@ -160,8 +168,9 @@ func TestDryRunExitsZeroOnIntendedMutation(t *testing.T) {
 func isDryRun(err error) bool { return err != nil && strings.Contains(err.Error(), "dry-run") }
 
 // mutatingLeaves are the state-changing leaves the generic walk can drive with
-// placeholder flags; each must stop with ErrDryRun. issues edit, comments and
-// bulk need real values and are covered by TestDryRunReachesEveryMutatingCommand.
+// placeholder flags; each must stop with ErrDryRun. issues edit, comments, bulk
+// and attachments upload (which needs a real file) need real values and are
+// covered by TestDryRunReachesEveryMutatingCommand.
 var mutatingLeaves = []string{
 	"labels create", "labels delete",
 	"milestones create", "milestones edit", "milestones close", "milestones reopen",
@@ -251,4 +260,10 @@ var mutatingInvocations = [][]string{
 	{"comments", "delete", "1"},
 	{"bulk", "edit", "--label", "a", "--add-label", "b"},
 	{"bulk", "close", "--label", "a"},
+	{"attachments", "upload", "testdata/chart.png"},
+	{"issues", "create", "--title", "t", "--attach", "testdata/chart.png"},
+	{"issues", "edit", "1", "--attach", "testdata/chart.png"},
+	{"comments", "add", "1", "--attach", "testdata/chart.png"},
+	{"comments", "edit", "1", "--attach", "testdata/chart.png"},
+	{"comments", "add", "1", "--file", "testdata/body.md", "--upload-local-images"},
 }

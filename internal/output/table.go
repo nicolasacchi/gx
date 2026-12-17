@@ -78,6 +78,11 @@ var commandColumns = map[string][]ColumnDef{
 		{Header: "STATE", Key: "state"},
 		{Header: "TITLE", Key: "title", Format: truncate60},
 	},
+	"attachments.upload": {
+		{Header: "FILE", Key: "file"},
+		{Header: "URL", Key: "url"},
+		{Header: "MARKDOWN", Key: "markdown"},
+	},
 	"config.list": {
 		{Header: "NAME", Key: "name"},
 		{Header: "OWNER", Key: "owner"},

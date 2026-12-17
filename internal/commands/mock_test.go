@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/nicolasacchi/gx/internal/client"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // projectFieldsJSON is the canned getProjectFields response (one of each type).
@@ -27,7 +29,8 @@ func newMock(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(smartHandler(t)))
 	restore := client.OverrideEndpoints(srv.URL, srv.URL)
-	t.Cleanup(func() { restore(); srv.Close() })
+	restoreUploads := client.OverrideUploadsEndpoint(srv.URL)
+	t.Cleanup(func() { restore(); restoreUploads(); srv.Close() })
 	return srv
 }
 
@@ -40,6 +43,11 @@ func smartHandler(t *testing.T) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.Contains(r.URL.Path, "/repos/") {
 			restHandler(w, r)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/user-attachments/assets") {
+			w.WriteHeader(http.StatusCreated)
+			io.WriteString(w, `{"url":"https://github.com/user-attachments/assets/mock-`+r.URL.Query().Get("name")+`"}`)
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
@@ -101,6 +109,9 @@ func smartHandler(t *testing.T) http.HandlerFunc {
 
 func restHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case strings.Count(strings.Trim(r.URL.Path, "/"), "/") == 2 && r.Method == http.MethodGet:
+		// GET /repos/{owner}/{repo}: the numeric id the attachment upload needs
+		io.WriteString(w, `{"id":4242,"full_name":"o/r","private":true}`)
 	case strings.HasSuffix(r.URL.Path, "/milestones"):
 		if r.Method == http.MethodPost {
 			io.WriteString(w, `{"number":9,"title":"new"}`)
@@ -173,6 +184,19 @@ func resetFlags() {
 	yesFlag, dryRunFlag = false, false
 	limitFlag = 50
 	commentBody, commentBodyFile = "", ""
+	attachFiles, uploadLocalImages = nil, false
+	clearChanged(rootCmd)
 	bulkLabel, bulkAddLabels, bulkRemLabels = nil, nil, nil
 	bulkMilestone, bulkState, bulkSetMilestone, bulkReason = "", "", "", ""
+}
+
+// clearChanged resets every flag's Changed bit: cobra keeps it across Execute
+// calls in one process, so a test passing --body would otherwise make a later
+// test's cmd.Flags().Changed("body") true.
+func clearChanged(c *cobra.Command) {
+	c.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
+	c.PersistentFlags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
+	for _, sub := range c.Commands() {
+		clearChanged(sub)
+	}
 }

@@ -85,7 +85,17 @@ var commentsListCmd = &cobra.Command{
 var commentsAddCmd = &cobra.Command{
 	Use:   "add <issue-number>",
 	Short: "Add a comment",
-	Args:  cobra.ExactArgs(1),
+	Long: `Add a comment to an issue from --body or --file.
+
+--attach uploads a local file (repeatable) and appends its Markdown; with --attach
+the body may be omitted. --upload-local-images uploads the local files referenced
+as ![alt](path) in the body (relative to the --file directory, or to the working
+directory for --body) and replaces the paths with their URLs.
+
+Examples:
+  gx comments add 123 --body "Orders by week" --attach chart.png
+  gx comments add 123 --file update.md --upload-local-images`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient(cmd)
 		if err != nil {
@@ -100,12 +110,20 @@ var commentsAddCmd = &cobra.Command{
 			}
 			body = string(content)
 		}
-		if body == "" {
-			return fmt.Errorf("provide --body or --file")
+		if body == "" && len(attachFiles) == 0 {
+			return fmt.Errorf("provide --body, --file or --attach")
+		}
+		plan, err := planAttachments(body, bodyBaseDir(commentBodyFile), cmd.Flags().Changed("body") || commentBodyFile != "")
+		if err != nil {
+			return err
+		}
+		if body, err = plan.apply(c, body); err != nil {
+			return err
 		}
 
 		data, err := c.Post(context.Background(), "issues/"+args[0]+"/comments", map[string]any{"body": body})
 		if err != nil {
+			plan.warnOrphans()
 			return err
 		}
 		if !quietFlag {
@@ -119,7 +137,11 @@ var commentsEditCmd = &cobra.Command{
 	Use:   "edit <comment-id>",
 	Short: "Edit a comment by its comment ID",
 	Long: `Edit an issue comment. The <comment-id> is the numeric comment id
-(from 'gx comments list'), not the issue number.`,
+(from 'gx comments list'), not the issue number.
+
+--attach (repeatable) appends uploaded files to the new body, or to the current
+body when neither --body nor --file is given. --upload-local-images works as on
+'comments add'.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient(cmd)
@@ -134,11 +156,34 @@ var commentsEditCmd = &cobra.Command{
 			}
 			body = string(content)
 		}
-		if body == "" {
-			return fmt.Errorf("provide --body or --file")
+		bodyGiven := cmd.Flags().Changed("body") || commentBodyFile != ""
+		if body == "" && len(attachFiles) == 0 {
+			return fmt.Errorf("provide --body, --file or --attach")
+		}
+		plan, err := planAttachments(body, bodyBaseDir(commentBodyFile), bodyGiven)
+		if err != nil {
+			return err
+		}
+		if plan != nil && !bodyGiven {
+			// --attach with no new body appends to the comment's current body.
+			current, err := c.Get(context.Background(), "issues/comments/"+args[0], nil)
+			if err != nil {
+				return err
+			}
+			var cm struct {
+				Body string `json:"body"`
+			}
+			if err := json.Unmarshal(current, &cm); err != nil {
+				return fmt.Errorf("read the current body of comment %s: %w", args[0], err)
+			}
+			body = cm.Body
+		}
+		if body, err = plan.apply(c, body); err != nil {
+			return err
 		}
 		data, err := c.Patch(context.Background(), "issues/comments/"+args[0], map[string]any{"body": body})
 		if err != nil {
+			plan.warnOrphans()
 			return err
 		}
 		if !quietFlag {
