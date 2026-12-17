@@ -197,7 +197,8 @@ the verified recipe above sends the MIME type, and both are accepted).
   fods odp fodp odg fodg odf rtf doc txt md copilotmd csv tsv log json jsonc c cs cpp css drawio dmp html htm java
   js ipynb patch php cpuprofile pdb py sh sql ts tsx xml yaml yml zip gz tgz debug msg eml mp3 wav`; see the
   unverified note above). `.webp` is not on the documented list and is refused, although `gh --attach` sends it to
-  this endpoint. Empty files, directories and missing paths exit 3 too.
+  this endpoint. Empty files, directories and missing paths exit 3 too. A symlink must point to a file of the same
+  kind by extension (a `chart.png` linking to `~/.ssh/id_rsa` exits 3); the MIME type then follows the target.
 - **Exit codes:** 2 = 401/403, **and 404 on the upload** (the endpoint answers 404 when the token lacks write/push
   access — the repo itself was resolved just before); 3 = client-side validation, 413/422 from GitHub; 4 = the
   repository is not found (`GET /repos/...` 404, nothing uploaded); 5 = rate limited (429 after retries, or a

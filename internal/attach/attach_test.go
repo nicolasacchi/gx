@@ -34,6 +34,20 @@ func TestInspect(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "sub.png"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	link := func(name, target string) string {
+		p := filepath.Join(dir, name)
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	linkToKey := link("chart-link.png", file(t, dir, "id_rsa", 100))
+	linkToVideo := link("video-link.png", file(t, dir, "clip.mp4", 100))
+	linkToJPEG := link("photo-link.png", file(t, dir, "photo.jpg", 100))
+	realDir, err := filepath.EvalSymlinks(dir) // the message names the resolved target
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name     string
 		path     string
@@ -58,6 +72,9 @@ func TestInspect(t *testing.T) {
 		{"empty", file(t, dir, "empty.png", 0), "", 0, "is empty"},
 		{"missing", filepath.Join(dir, "nope.png"), "", 0, "no such file"},
 		{"directory", filepath.Join(dir, "sub.png"), "", 0, "is a directory"},
+		{"symlink named .png to a key file", linkToKey, "", 0, "is a symlink to " + filepath.Join(realDir, "id_rsa") + ", which is not a supported image"},
+		{"symlink named .png to a video", linkToVideo, "", 0, "which is not a supported image"},
+		{"symlink to another image type uses the target's MIME", linkToJPEG, "image/jpeg", Image, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

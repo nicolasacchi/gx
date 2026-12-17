@@ -205,6 +205,17 @@ func Inspect(path string) (Asset, error) {
 	if limit := t.kind.Limit(); fi.Size() > limit {
 		return Asset{}, invalid("%s is %s; GitHub accepts %ss up to %s", path, humanSize(fi.Size()), t.kind, humanSize(limit))
 	}
+	// The name decides the type, but a symlink's bytes are its target's: a
+	// chart.png planted as a link to ~/.ssh/id_rsa (e.g. in a cloned
+	// repository whose Markdown --upload-local-images is scanning) would
+	// otherwise be uploaded as an image. The target must be of the same kind.
+	if real, err := filepath.EvalSymlinks(abs); err == nil && filepath.Base(real) != filepath.Base(abs) {
+		rt, ok := types[strings.ToLower(filepath.Ext(real))]
+		if !ok || rt.kind != t.kind {
+			return Asset{}, invalid("%s is a symlink to %s, which is not a supported %s; refusing to upload it", path, real, t.kind)
+		}
+		t = rt
+	}
 	return Asset{Path: path, Abs: abs, Name: filepath.Base(abs), Size: fi.Size(), MIME: t.mime, Kind: t.kind}, nil
 }
 

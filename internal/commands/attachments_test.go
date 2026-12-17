@@ -129,6 +129,15 @@ func writeFile(t *testing.T, dir, name, content string) string {
 	return p
 }
 
+// symlink creates link pointing at target and returns link.
+func symlink(t *testing.T, target, link string) string {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
 func TestAttachmentsUpload(t *testing.T) {
 	dir := t.TempDir()
 	png := writeFile(t, dir, "orders-by-week.png", "\x89PNG fake")
@@ -262,6 +271,10 @@ func TestAttachAndUploadLocalImagesOnWrites(t *testing.T) {
 			args: []string{"issues", "edit", "123", "--upload-local-images", "--title", "x"}, wantExit: 3, noWrites: true},
 		{name: "--upload-local-images refuses a non-image file the body points at, before any request",
 			args:     []string{"comments", "add", "123", "--body", "![x](" + writeFile(t, dir, "settings.json", `{"token":"s3cret"}`) + ")", "--upload-local-images"},
+			wantExit: 3, noWrites: true, noRequests: true},
+		{name: "--upload-local-images refuses a .png symlink to a key file, before any request",
+			args: []string{"comments", "add", "123", "--body", "![x](" + symlink(t, writeFile(t, dir, "id_ed25519", "PRIVATE KEY"), filepath.Join(dir, "planted.png")) + ")",
+				"--upload-local-images"},
 			wantExit: 3, noWrites: true, noRequests: true},
 		{name: "--upload-local-images leaves code in quotes and HTML comments alone",
 			args:  []string{"comments", "add", "123", "--body", "> ```\n> ![q](chart.png)\n> ```\n<!-- ![h](report.pdf) -->\n![v](chart.png)", "--upload-local-images"},
