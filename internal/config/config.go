@@ -36,6 +36,9 @@ func configFilePath() (string, error) {
 	return filepath.Join(home, ".config", "gx", "config.toml"), nil
 }
 
+// FilePath returns the path of the gx config file (~/.config/gx/config.toml).
+func FilePath() (string, error) { return configFilePath() }
+
 func loadConfigFile() (*Config, error) {
 	path, err := configFilePath()
 	if err != nil {

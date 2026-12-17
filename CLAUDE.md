@@ -27,7 +27,7 @@ Resolution order (first non-empty wins):
 | `--verbose` | false | Print requests to stderr |
 | `--quiet` | false | Suppress non-error output |
 | `--yes` / `--confirm` | false | Confirm destructive operations (`bulk close/edit`, `comments delete`) |
-| `--dry-run` | false | Enforced in the client for EVERY write (REST POST/PATCH/PUT/DELETE, GraphQL mutations): prints the intended mutation to stderr and exits 0 without sending. Reads (GET, GraphQL queries) still run. A command with several mutations stops at, and shows, the first one |
+| `--dry-run` | false | Enforced in the client for EVERY write (REST POST/PATCH/PUT/DELETE, GraphQL mutations) and for the local `config add/remove/use` writes: prints the intended mutation to stderr and exits 0 without sending. Reads (GET, GraphQL queries) still run. A command with several mutations stops at, and shows, the first one. Position-independent: `gx --dry-run items set …`, `gx items --dry-run set …` and `gx items set … --dry-run` are equivalent (tested) |
 
 ## Commands
 
@@ -171,6 +171,11 @@ gx open 123
 | 4 | Not found (404, GraphQL NOT_FOUND) |
 | 5 | Rate limited (429, GraphQL RATE_LIMITED) |
 | 6 | Write refused — confirmation required (`write_locked`); re-run with `--yes` |
+
+> **Stale builds ignore `--dry-run`.** Client-level enforcement landed in 87aa343 (2026-12-04), after
+> v1.1.0. A v1.1.0 binary reads `--dry-run` only in `bulk edit/close` and `comments delete`; every other
+> write (e.g. `gx --dry-run items set … --status Draft`) is **applied**, in any flag position. Check
+> `gx --version` and reinstall from `main` (`make install`) before relying on `--dry-run`.
 
 Fleet-canonical table (`clicore/cierrors.ExitCodeFor`), refined locally in `APIError.ExitCode` for 422/409 and GraphQL error types (GraphQL answers HTTP 200). Auth was `3` before v1.0.0-6 (2c24f5e), now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
 

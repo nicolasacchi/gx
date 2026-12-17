@@ -192,39 +192,7 @@ func flagValue(c *cobra.Command, name string) string {
 // that gate themselves) without sending a write.
 func TestDryRunReachesEveryMutatingCommand(t *testing.T) {
 	rec := newRecordingServer(t)
-	cases := [][]string{
-		{"labels", "create", "--name", "n"},
-		{"labels", "delete", "n"},
-		{"milestones", "create", "--title", "t"},
-		{"milestones", "edit", "1", "--title", "t"},
-		{"milestones", "close", "1"},
-		{"milestones", "reopen", "1"},
-		{"items", "add", "1", "--project-number", "1"},
-		{"items", "add-draft", "--project-number", "1", "--title", "t"},
-		{"items", "convert-draft", "1", "--project-number", "1"},
-		{"items", "set", "1", "--project-number", "1", "--status", "x"},
-		{"items", "clear", "1", "--project-number", "1", "--field", "x"},
-		{"items", "archive", "1", "--project-number", "1"},
-		{"issues", "create", "--title", "t"},
-		{"issues", "edit", "1", "--title", "t"},
-		{"issues", "close", "1"},
-		{"issues", "reopen", "1"},
-		{"issues", "assign", "1", "--user", "u"},
-		{"issues", "transfer", "1", "--to-repo", "r2"},
-		{"issues", "develop", "1", "--name", "b"},
-		{"issues", "pin", "1"},
-		{"issues", "unpin", "1"},
-		{"issues", "lock", "1"},
-		{"issues", "unlock", "1"},
-		{"sub-issues", "add", "1", "2"},
-		{"sub-issues", "remove", "1", "2"},
-		{"sub-issues", "reorder", "1", "2"},
-		{"comments", "add", "1", "--body", "x"},
-		{"comments", "edit", "1", "--body", "x"},
-		{"comments", "delete", "1"},
-		{"bulk", "edit", "--label", "a", "--add-label", "b"},
-		{"bulk", "close", "--label", "a"},
-	}
+	cases := mutatingInvocations
 	for _, c := range cases {
 		c := c
 		t.Run(strings.Join(c[:2], " "), func(t *testing.T) {
@@ -247,4 +215,40 @@ func TestDryRunReachesEveryMutatingCommand(t *testing.T) {
 	if len(rec.writes) != 0 {
 		t.Fatalf("--dry-run sent writes: %v", rec.writes)
 	}
+}
+
+// mutatingInvocations drives every state-changing leaf with arguments valid
+// enough to get past its own validation, so it reaches its first write.
+var mutatingInvocations = [][]string{
+	{"labels", "create", "--name", "n"},
+	{"labels", "delete", "n"},
+	{"milestones", "create", "--title", "t"},
+	{"milestones", "edit", "1", "--title", "t"},
+	{"milestones", "close", "1"},
+	{"milestones", "reopen", "1"},
+	{"items", "add", "1", "--project-number", "1"},
+	{"items", "add-draft", "--project-number", "1", "--title", "t"},
+	{"items", "convert-draft", "1", "--project-number", "1"},
+	{"items", "set", "1", "--project-number", "1", "--status", "x"},
+	{"items", "clear", "1", "--project-number", "1", "--field", "x"},
+	{"items", "archive", "1", "--project-number", "1"},
+	{"issues", "create", "--title", "t"},
+	{"issues", "edit", "1", "--title", "t"},
+	{"issues", "close", "1"},
+	{"issues", "reopen", "1"},
+	{"issues", "assign", "1", "--user", "u"},
+	{"issues", "transfer", "1", "--to-repo", "r2"},
+	{"issues", "develop", "1", "--name", "b"},
+	{"issues", "pin", "1"},
+	{"issues", "unpin", "1"},
+	{"issues", "lock", "1"},
+	{"issues", "unlock", "1"},
+	{"sub-issues", "add", "1", "2"},
+	{"sub-issues", "remove", "1", "2"},
+	{"sub-issues", "reorder", "1", "2"},
+	{"comments", "add", "1", "--body", "x"},
+	{"comments", "edit", "1", "--body", "x"},
+	{"comments", "delete", "1"},
+	{"bulk", "edit", "--label", "a", "--add-label", "b"},
+	{"bulk", "close", "--label", "a"},
 }
