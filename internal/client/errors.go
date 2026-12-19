@@ -89,7 +89,8 @@ func validationDetail(v ValidationError) string {
 // ExitCode delegates to the fleet-canonical table (auth=2, validation=3,
 // not_found=4, rate_limited=5, write_locked=6, async_timeout=7, else 1).
 //
-// GitHub-specific refinements: REST 422/409/413 are validation failures (3),
+// GitHub-specific refinements: REST 413 is a validation failure (3; 400, 409 and 422
+// already map to 3 in the shared table),
 // GraphQL errors (HTTP 200) are mapped from their error type, and the local
 // kinds "validation" (3), "forbidden" (2) and "rate_limited" (5) win over the
 // status.
@@ -109,7 +110,7 @@ func (e *APIError) ExitCode() int {
 	}
 	if e.Kind == "" {
 		switch e.StatusCode {
-		case 422, 409, 413:
+		case 413:
 			return 3
 		case 200:
 			if code := graphQLExitCode(e.GraphQLType); code != 0 {

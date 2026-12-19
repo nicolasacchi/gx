@@ -250,7 +250,7 @@ gx open 123
 > write (e.g. `gx --dry-run items set … --status Draft`) is **applied**, in any flag position. Check
 > `gx --version` and reinstall from `main` (`make install`) before relying on `--dry-run`.
 
-Fleet-canonical table (`clicore/cierrors.ExitCodeFor`), refined locally in `APIError.ExitCode` for 422/409/413, GraphQL error types (GraphQL answers HTTP 200) and the local kinds `validation` (3), `forbidden` (2) and `rate_limited` (5, a rate-limit 403). Auth was `3` before v1.0.0-6 (2c24f5e), now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
+Fleet-canonical table (`clicore/cierrors.ExitCodeFor`), where 400/409/422 map to 3 (shared table since clicore v0.1.7), refined locally in `APIError.ExitCode` for 413, GraphQL error types (GraphQL answers HTTP 200) and the local kinds `validation` (3), `forbidden` (2) and `rate_limited` (5, a rate-limit 403). Auth was `3` before v1.0.0-6 (2c24f5e), now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
 
 ## Architecture
 
