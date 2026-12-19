@@ -27,7 +27,7 @@ const projectFieldsJSON = `{"data":{"organization":{"projectV2":{"fields":{"node
 // cleanup. The handler routes GraphQL POSTs and REST GETs to canned responses.
 func newMock(t *testing.T) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(smartHandler(t)))
+	srv := httptest.NewServer(smartHandler(t))
 	restore := client.OverrideEndpoints(srv.URL, srv.URL)
 	restoreUploads := client.OverrideUploadsEndpoint(srv.URL)
 	t.Cleanup(func() { restore(); restoreUploads(); srv.Close() })
@@ -187,7 +187,7 @@ func resetFlags() {
 	attachFiles, uploadLocalImages = nil, false
 	clearChanged(rootCmd)
 	bulkLabel, bulkAddLabels, bulkRemLabels = nil, nil, nil
-	bulkMilestone, bulkState, bulkSetMilestone, bulkReason = "", "", "", ""
+	bulkMilestone, bulkSetMilestone, bulkReason = "", "", ""
 }
 
 // clearChanged resets every flag's Changed bit: cobra keeps it across Execute

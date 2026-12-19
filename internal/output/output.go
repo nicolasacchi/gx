@@ -44,11 +44,11 @@ func printJSON(data json.RawMessage, jqFilter string) error {
 		}
 		data = filtered
 	}
-	out, err := json.MarshalIndent(json.RawMessage(data), "", "  ")
+	out, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
-		fmt.Fprintln(os.Stdout, string(data))
+		_, _ = fmt.Fprintln(os.Stdout, string(data))
 		return nil
 	}
-	fmt.Fprintln(os.Stdout, string(out))
+	_, _ = fmt.Fprintln(os.Stdout, string(out))
 	return nil
 }

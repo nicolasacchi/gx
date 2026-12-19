@@ -30,7 +30,7 @@ func init() {
 	milestonesCreateCmd.Flags().StringVar(&milestoneTitle, "title", "", "Milestone title (required)")
 	milestonesCreateCmd.Flags().StringVar(&milestoneDue, "due", "", "Due date (YYYY-MM-DD)")
 	milestonesCreateCmd.Flags().StringVar(&milestoneDesc, "description", "", "Description")
-	milestonesCreateCmd.MarkFlagRequired("title")
+	_ = milestonesCreateCmd.MarkFlagRequired("title")
 
 	milestonesEditCmd.Flags().StringVar(&milestoneTitle, "title", "", "New title")
 	milestonesEditCmd.Flags().StringVar(&milestoneDue, "due", "", "New due date")
@@ -47,7 +47,7 @@ var milestonesListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List milestones",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -63,7 +63,7 @@ var milestonesListCmd = &cobra.Command{
 		}
 
 		var milestones []json.RawMessage
-		json.Unmarshal(data, &milestones)
+		_ = json.Unmarshal(data, &milestones)
 		fmt.Fprintf(os.Stderr, "milestones: %d\n", len(milestones))
 
 		var rows []map[string]any
@@ -77,7 +77,7 @@ var milestonesListCmd = &cobra.Command{
 				OpenIssues   int    `json:"open_issues"`
 				ClosedIssues int    `json:"closed_issues"`
 			}
-			json.Unmarshal(raw, &m)
+			_ = json.Unmarshal(raw, &m)
 			rows = append(rows, map[string]any{
 				"number":        m.Number,
 				"title":         m.Title,
@@ -101,7 +101,7 @@ var milestonesGetCmd = &cobra.Command{
 	Short: "Get milestone details",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -117,7 +117,7 @@ var milestonesCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a milestone",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -136,7 +136,7 @@ var milestonesCreateCmd = &cobra.Command{
 			Number int    `json:"number"`
 			Title  string `json:"title"`
 		}
-		json.Unmarshal(data, &created)
+		_ = json.Unmarshal(data, &created)
 		if !quietFlag {
 			fmt.Fprintf(os.Stderr, "created milestone: #%d %s\n", created.Number, created.Title)
 		}
@@ -149,7 +149,7 @@ var milestonesEditCmd = &cobra.Command{
 	Short: "Edit a milestone",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -178,7 +178,7 @@ var milestonesCloseCmd = &cobra.Command{
 	Short: "Close a milestone",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -197,7 +197,7 @@ var milestonesReopenCmd = &cobra.Command{
 	Short: "Reopen a milestone",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -216,7 +216,7 @@ var milestonesIssuesCmd = &cobra.Command{
 	Short: "List issues in a milestone",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}

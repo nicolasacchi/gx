@@ -73,7 +73,7 @@ Examples:
 		if err != nil {
 			return validationError(err)
 		}
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}

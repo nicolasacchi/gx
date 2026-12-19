@@ -40,19 +40,19 @@ func init() {
 	itemsCmd.AddCommand(itemsArchiveCmd)
 
 	itemsAddCmd.Flags().IntVar(&itemsAddProjectNum, "project-number", 0, "Project number (required)")
-	itemsAddCmd.MarkFlagRequired("project-number")
+	_ = itemsAddCmd.MarkFlagRequired("project-number")
 
 	itemsAddDraftCmd.Flags().IntVar(&itemsProjectNum, "project-number", 0, "Project number (required)")
 	itemsAddDraftCmd.Flags().StringVar(&itemsDraftTitle, "title", "", "Draft title (required)")
 	itemsAddDraftCmd.Flags().StringVar(&itemsDraftBody, "body", "", "Draft body")
-	itemsAddDraftCmd.MarkFlagRequired("project-number")
-	itemsAddDraftCmd.MarkFlagRequired("title")
+	_ = itemsAddDraftCmd.MarkFlagRequired("project-number")
+	_ = itemsAddDraftCmd.MarkFlagRequired("title")
 
 	itemsConvertDraftCmd.Flags().IntVar(&itemsProjectNum, "project-number", 0, "Project number (required)")
-	itemsConvertDraftCmd.MarkFlagRequired("project-number")
+	_ = itemsConvertDraftCmd.MarkFlagRequired("project-number")
 
 	itemsGetCmd.Flags().IntVar(&itemsProjectNum, "project-number", 0, "Project number (required)")
-	itemsGetCmd.MarkFlagRequired("project-number")
+	_ = itemsGetCmd.MarkFlagRequired("project-number")
 
 	itemsSetCmd.Flags().IntVar(&itemsProjectNum, "project-number", 0, "Project number (required)")
 	itemsSetCmd.Flags().StringVar(&itemsStatus, "status", "", "Set status (e.g., 'In Progress')")
@@ -62,15 +62,15 @@ func init() {
 	itemsSetCmd.Flags().StringArrayVar(&itemsFields, "field", nil, "Set custom field by name (repeatable; pair with --value)")
 	itemsSetCmd.Flags().StringArrayVar(&itemsValues, "value", nil, "Value for the matching --field (repeatable)")
 	itemsSetCmd.Flags().BoolVar(&itemsAddIfMissing, "add-if-missing", false, "Add the issue to the project board if it isn't already an item")
-	itemsSetCmd.MarkFlagRequired("project-number")
+	_ = itemsSetCmd.MarkFlagRequired("project-number")
 
 	itemsClearCmd.Flags().IntVar(&itemsProjectNum, "project-number", 0, "Project number (required)")
 	itemsClearCmd.Flags().StringVar(&itemsClearField, "field", "", "Field name to clear (required)")
-	itemsClearCmd.MarkFlagRequired("project-number")
-	itemsClearCmd.MarkFlagRequired("field")
+	_ = itemsClearCmd.MarkFlagRequired("project-number")
+	_ = itemsClearCmd.MarkFlagRequired("field")
 
 	itemsArchiveCmd.Flags().IntVar(&itemsProjectNum, "project-number", 0, "Project number (required)")
-	itemsArchiveCmd.MarkFlagRequired("project-number")
+	_ = itemsArchiveCmd.MarkFlagRequired("project-number")
 }
 
 var itemsCmd = &cobra.Command{
@@ -87,7 +87,7 @@ Examples:
   gx items add 123 --project-number 1`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -137,7 +137,7 @@ but no repository issue behind them; convert one later with 'items convert-draft
 Example:
   gx items add-draft --project-number 3 --title "Spike: evaluate X" --body "notes"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -161,7 +161,7 @@ Example:
 				} `json:"projectItem"`
 			} `json:"addProjectV2DraftIssue"`
 		}
-		json.Unmarshal(data, &resp)
+		_ = json.Unmarshal(data, &resp)
 		if !quietFlag {
 			fmt.Fprintf(os.Stderr, "added draft %q to project %d (item %s)\n", itemsDraftTitle, itemsProjectNum, resp.AddProjectV2DraftIssue.ProjectItem.ID)
 		}
@@ -180,7 +180,7 @@ Example:
   gx items convert-draft PVTI_xxx --project-number 3`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -216,7 +216,7 @@ Example:
 				} `json:"item"`
 			} `json:"convertProjectV2DraftIssueItemToIssue"`
 		}
-		json.Unmarshal(data, &resp)
+		_ = json.Unmarshal(data, &resp)
 		num := resp.ConvertProjectV2DraftIssueItemToIssue.Item.Content.Number
 		if !quietFlag {
 			fmt.Fprintf(os.Stderr, "converted draft → issue #%d in %s/%s\n", num, c.Owner(), c.Repo())
@@ -236,7 +236,7 @@ Example:
   gx items get 123 --project-number 3`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -344,7 +344,7 @@ Examples:
   gx items set 123 --project-number 1 --field "Component" --value "TECH"`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -429,7 +429,7 @@ var itemsClearCmd = &cobra.Command{
 	Short: "Clear a field value on a project item",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -471,7 +471,7 @@ var itemsArchiveCmd = &cobra.Command{
 	Short: "Archive a project item",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -548,7 +548,7 @@ func getProjectFields(c *client.Client, projectNum int) ([]projectField, error) 
 			} `json:"projectV2"`
 		} `json:"organization"`
 	}
-	json.Unmarshal(data, &resp)
+	_ = json.Unmarshal(data, &resp)
 
 	var fields []projectField
 	for _, raw := range resp.Organization.ProjectV2.Fields.Nodes {
@@ -561,7 +561,7 @@ func getProjectFields(c *client.Client, projectNum int) ([]projectField, error) 
 				Iterations []fieldIteration `json:"iterations"`
 			} `json:"configuration"`
 		}
-		json.Unmarshal(raw, &f)
+		_ = json.Unmarshal(raw, &f)
 		if f.ID == "" {
 			continue
 		}
@@ -689,7 +689,7 @@ func addProjectItem(c *client.Client, projectID, issueID string) (string, error)
 			} `json:"item"`
 		} `json:"addProjectV2ItemById"`
 	}
-	json.Unmarshal(data, &resp)
+	_ = json.Unmarshal(data, &resp)
 	return resp.AddProjectV2ItemById.Item.ID, nil
 }
 

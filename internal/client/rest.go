@@ -190,7 +190,7 @@ func (c *Client) do(ctx context.Context, r request) (json.RawMessage, error) {
 			return nil, err
 		}
 		respBody, readErr := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("read response: %w", readErr)
 		}
@@ -201,7 +201,7 @@ func (c *Client) do(ctx context.Context, r request) (json.RawMessage, error) {
 
 		if resp.StatusCode >= 400 {
 			apiErr := &APIError{StatusCode: resp.StatusCode}
-			json.Unmarshal(respBody, apiErr)
+			_ = json.Unmarshal(respBody, apiErr) // best effort: a non-JSON body is kept as the message below
 			if apiErr.Message == "" {
 				apiErr.Message = string(respBody)
 			}

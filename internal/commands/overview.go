@@ -32,7 +32,7 @@ Examples:
   gx overview
   gx overview --project-number 1`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -53,7 +53,7 @@ Examples:
 				return
 			}
 			var issues []json.RawMessage
-			json.Unmarshal(data, &issues)
+			_ = json.Unmarshal(data, &issues)
 			mu.Lock()
 			result["open_issues_sample"] = len(issues)
 			mu.Unlock()
@@ -71,7 +71,7 @@ Examples:
 				return
 			}
 			var issues []json.RawMessage
-			json.Unmarshal(data, &issues)
+			_ = json.Unmarshal(data, &issues)
 			mu.Lock()
 			result["must_do_count"] = len(issues)
 			mu.Unlock()
@@ -94,7 +94,7 @@ Examples:
 				ClosedIssues int    `json:"closed_issues"`
 				DueOn        string `json:"due_on"`
 			}
-			json.Unmarshal(data, &milestones)
+			_ = json.Unmarshal(data, &milestones)
 			ms := []map[string]any{}
 			for _, m := range milestones {
 				total := m.OpenIssues + m.ClosedIssues
@@ -125,7 +125,7 @@ Examples:
 				return
 			}
 			var issues []json.RawMessage
-			json.Unmarshal(data, &issues)
+			_ = json.Unmarshal(data, &issues)
 			mu.Lock()
 			result["open_bugs"] = len(issues)
 			mu.Unlock()

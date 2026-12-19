@@ -26,7 +26,7 @@ func init() {
 	labelsCreateCmd.Flags().StringVar(&labelName, "name", "", "Label name (required)")
 	labelsCreateCmd.Flags().StringVar(&labelColor, "color", "", "Label color hex (without #)")
 	labelsCreateCmd.Flags().StringVar(&labelDesc, "description", "", "Label description")
-	labelsCreateCmd.MarkFlagRequired("name")
+	_ = labelsCreateCmd.MarkFlagRequired("name")
 }
 
 var labelsCmd = &cobra.Command{
@@ -38,7 +38,7 @@ var labelsListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List labels",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -49,7 +49,7 @@ var labelsListCmd = &cobra.Command{
 		}
 
 		var labels []json.RawMessage
-		json.Unmarshal(data, &labels)
+		_ = json.Unmarshal(data, &labels)
 		fmt.Fprintf(os.Stderr, "labels: %d\n", len(labels))
 
 		var rows []map[string]any
@@ -59,7 +59,7 @@ var labelsListCmd = &cobra.Command{
 				Color       string `json:"color"`
 				Description string `json:"description"`
 			}
-			json.Unmarshal(raw, &l)
+			_ = json.Unmarshal(raw, &l)
 			rows = append(rows, map[string]any{
 				"name":        l.Name,
 				"color":       l.Color,
@@ -78,7 +78,7 @@ var labelsCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a label",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -104,7 +104,7 @@ var labelsDeleteCmd = &cobra.Command{
 	Short: "Delete a label",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
