@@ -83,7 +83,7 @@ func init() {
 	issuesCreateCmd.Flags().StringVar(&createIteration, "iteration", "", "Board iteration/Sprint by title (needs --project-number)")
 	issuesCreateCmd.Flags().StringArrayVar(&itemsFields, "field", nil, "Board custom field name (repeatable; pair with --value; needs --project-number)")
 	issuesCreateCmd.Flags().StringArrayVar(&itemsValues, "value", nil, "Value for the matching --field (repeatable)")
-	issuesCreateCmd.MarkFlagRequired("title")
+	_ = issuesCreateCmd.MarkFlagRequired("title")
 
 	issuesEditCmd.Flags().StringVar(&issueTitle, "title", "", "New title")
 	issuesEditCmd.Flags().StringVar(&issueBody, "body", "", "New body")
@@ -103,12 +103,12 @@ func init() {
 	issuesReopenCmd.Flags().StringVar(&issueReopenReason, "reason", "reopened", "Reopen state_reason (default: reopened)")
 
 	issuesTransferCmd.Flags().StringVar(&issueTransferTo, "to-repo", "", "Target repository name, same owner (required)")
-	issuesTransferCmd.MarkFlagRequired("to-repo")
+	_ = issuesTransferCmd.MarkFlagRequired("to-repo")
 
 	issuesDevelopCmd.Flags().StringVar(&issueDevelopName, "name", "", "Branch name (default: <number>-<slugified title>)")
 
 	issuesAssignCmd.Flags().StringVar(&issueUser, "user", "", "Assignee login (required)")
-	issuesAssignCmd.MarkFlagRequired("user")
+	_ = issuesAssignCmd.MarkFlagRequired("user")
 }
 
 var issuesCmd = &cobra.Command{
@@ -120,7 +120,7 @@ var issuesListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List issues",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -154,7 +154,7 @@ var issuesGetCmd = &cobra.Command{
 	Short: "Get an issue by number",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -188,7 +188,7 @@ Examples:
   gx issues create --title "Chart" --body "Weekly orders" --attach chart.png
   gx issues create --title "Report" --body-file report.md --upload-local-images`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -246,7 +246,7 @@ Examples:
 			Number  int    `json:"number"`
 			HTMLURL string `json:"html_url"`
 		}
-		json.Unmarshal(data, &created)
+		_ = json.Unmarshal(data, &created)
 
 		// If --parent specified, link as sub-issue via GraphQL
 		if issueParent > 0 && created.Number > 0 {
@@ -315,7 +315,7 @@ Examples:
   gx issues edit 123 --body-file report.md --upload-local-images`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -476,7 +476,7 @@ var issuesCloseCmd = &cobra.Command{
 	Short: "Close an issue",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -501,7 +501,7 @@ var issuesReopenCmd = &cobra.Command{
 	Short: "Reopen a closed issue",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -525,7 +525,7 @@ var issuesAssignCmd = &cobra.Command{
 	Deprecated: "use `gx issues edit <n> --add-assignee <login>` (repeatable) instead.",
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -573,7 +573,7 @@ var issuesTransferCmd = &cobra.Command{
 	Short: "Transfer an issue to another repository (same owner)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -621,7 +621,7 @@ Example:
   gx issues develop 123 --name 123-fix-login`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -699,7 +699,7 @@ var issuesTypesCmd = &cobra.Command{
 	Use:   "types",
 	Short: "List the org's custom issue types (valid --type values)",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -734,7 +734,7 @@ Examples:
   gx issues timeline 123 --limit 20`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -796,7 +796,7 @@ Examples:
 				} `json:"issue"`
 			} `json:"repository"`
 		}
-		json.Unmarshal(data, &resp)
+		_ = json.Unmarshal(data, &resp)
 
 		var rows []map[string]any
 		for _, raw := range resp.Repository.Issue.TimelineItems.Nodes {
@@ -817,7 +817,7 @@ Examples:
 					URL    string `json:"url"`
 				} `json:"source"`
 			}
-			json.Unmarshal(raw, &event)
+			_ = json.Unmarshal(raw, &event)
 
 			row := map[string]any{
 				"event":      event.TypeName,
@@ -860,7 +860,7 @@ var issuesLinkedPRsCmd = &cobra.Command{
 	Short: "Show pull requests linked to an issue",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -919,7 +919,7 @@ var issuesLinkedPRsCmd = &cobra.Command{
 				} `json:"issue"`
 			} `json:"repository"`
 		}
-		json.Unmarshal(data, &resp)
+		_ = json.Unmarshal(data, &resp)
 
 		seen := map[int]bool{}
 		var rows []map[string]any
@@ -976,7 +976,7 @@ var issuesPinCmd = &cobra.Command{
 	Short: "Pin an issue",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -1001,7 +1001,7 @@ var issuesUnpinCmd = &cobra.Command{
 	Short: "Unpin an issue",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -1026,7 +1026,7 @@ var issuesLockCmd = &cobra.Command{
 	Short: "Lock issue conversation",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -1046,7 +1046,7 @@ var issuesUnlockCmd = &cobra.Command{
 	Short: "Unlock issue conversation",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}

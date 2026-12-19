@@ -11,7 +11,6 @@ import (
 )
 
 var (
-	version     = "dev"
 	tokenFlag   string
 	ownerFlag   string
 	repoFlag    string
@@ -42,7 +41,6 @@ Usage examples:
 }
 
 func SetVersion(v string) {
-	version = v
 	rootCmd.Version = v
 }
 
@@ -61,7 +59,7 @@ func Execute() error {
 	return err
 }
 
-func getClient(cmd *cobra.Command) (*client.Client, error) {
+func getClient() (*client.Client, error) {
 	creds, err := config.LoadCredentials(tokenFlag, ownerFlag, repoFlag, projectFlag)
 	if err != nil {
 		return nil, err

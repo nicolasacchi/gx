@@ -15,7 +15,6 @@ import (
 var (
 	bulkLabel        []string
 	bulkMilestone    string
-	bulkState        string
 	bulkAddLabels    []string
 	bulkRemLabels    []string
 	bulkSetMilestone string
@@ -53,7 +52,7 @@ Examples:
   gx bulk edit --milestone "v2.1" --add-label "ready" --remove-label "stale"
   gx bulk edit --label "sdd:problem" --set-milestone "Triage"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -132,7 +131,7 @@ Examples:
   gx bulk close --label "sdd:problem" --reason "not_planned"
   gx bulk close --milestone "old-milestone"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}

@@ -52,7 +52,7 @@ func (a *attachAPI) sentBody(t *testing.T, key string) string {
 	var b struct {
 		Body string `json:"body"`
 	}
-	json.Unmarshal([]byte(a.writes[key][0]), &b)
+	_ = json.Unmarshal([]byte(a.writes[key][0]), &b)
 	return b.Body
 }
 

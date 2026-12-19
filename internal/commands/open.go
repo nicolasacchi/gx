@@ -20,13 +20,13 @@ var openCmd = &cobra.Command{
 	Short: "Open an issue in the browser",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
 		url := fmt.Sprintf("https://github.com/%s/%s/issues/%s", c.Owner(), c.Repo(), args[0])
 		if openURLOnly {
-			fmt.Fprintln(cmd.OutOrStdout(), url)
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), url)
 			return nil
 		}
 		var openCmd *exec.Cmd
@@ -36,10 +36,10 @@ var openCmd = &cobra.Command{
 		case "darwin":
 			openCmd = exec.Command("open", url)
 		default:
-			fmt.Fprintln(cmd.OutOrStdout(), url)
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), url)
 			return nil
 		}
-		openCmd.Start()
+		_ = openCmd.Start()
 		return nil
 	},
 }

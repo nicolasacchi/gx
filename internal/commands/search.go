@@ -36,7 +36,7 @@ Examples:
   gx search --label "type:bug" --state open
   gx search --milestone "CoMarketing Migration"`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -73,7 +73,7 @@ Examples:
 			TotalCount int               `json:"total_count"`
 			Items      []json.RawMessage `json:"items"`
 		}
-		json.Unmarshal(data, &resp)
+		_ = json.Unmarshal(data, &resp)
 		fmt.Fprintf(os.Stderr, "search: %d total results\n", resp.TotalCount)
 
 		return printData("search", flattenIssues(json.RawMessage(mustMarshal(resp.Items))))

@@ -18,7 +18,7 @@ func init() {
 	boardCmd.AddCommand(boardFieldsCmd)
 
 	boardFieldsCmd.Flags().IntVar(&boardProjectNum, "project-number", 0, "Project number (required)")
-	boardFieldsCmd.MarkFlagRequired("project-number")
+	_ = boardFieldsCmd.MarkFlagRequired("project-number")
 }
 
 var boardCmd = &cobra.Command{
@@ -30,7 +30,7 @@ var boardListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List org projects",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -65,7 +65,7 @@ var boardListCmd = &cobra.Command{
 				} `json:"projectsV2"`
 			} `json:"organization"`
 		}
-		json.Unmarshal(data, &resp)
+		_ = json.Unmarshal(data, &resp) // best effort: missing fields stay zero
 
 		var rows []map[string]any
 		for _, p := range resp.Organization.ProjectsV2.Nodes {
@@ -98,7 +98,7 @@ Useful for understanding what field IDs to use with 'gx items set'.
 Examples:
   gx board fields --project-number 1`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -147,7 +147,7 @@ Examples:
 				} `json:"projectV2"`
 			} `json:"organization"`
 		}
-		json.Unmarshal(data, &resp)
+		_ = json.Unmarshal(data, &resp) // best effort: missing fields stay zero
 
 		var rows []map[string]any
 		for _, raw := range resp.Organization.ProjectV2.Fields.Nodes {
@@ -166,7 +166,7 @@ Examples:
 					} `json:"iterations"`
 				} `json:"configuration"`
 			}
-			json.Unmarshal(raw, &field)
+			_ = json.Unmarshal(raw, &field)
 			if field.ID == "" {
 				continue
 			}

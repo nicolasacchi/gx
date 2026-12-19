@@ -45,7 +45,7 @@ Examples:
   gx si list 123 --jq '#.{number:number,title:title,state:state}'`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -145,7 +145,7 @@ Examples:
   gx sub-issues add 123 --title "Brand model" --label "type:sub-task"  # create + link`,
 	Args: cobra.RangeArgs(1, 2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -174,7 +174,7 @@ Examples:
 				return fmt.Errorf("create sub-issue: %w", err)
 			}
 			var created struct{ Number int }
-			json.Unmarshal(data, &created)
+			_ = json.Unmarshal(data, &created)
 			childNum = created.Number
 			if !quietFlag {
 				fmt.Fprintf(os.Stderr, "created: #%d\n", childNum)
@@ -223,7 +223,7 @@ var subIssuesRemoveCmd = &cobra.Command{
 	Short: "Remove a sub-issue from a parent",
 	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -266,7 +266,7 @@ Examples:
   gx sub-issues reorder 123 456 --after 789`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}

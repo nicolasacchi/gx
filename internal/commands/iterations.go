@@ -11,9 +11,6 @@ import (
 
 var (
 	iterProjectNum int
-	iterTitle      string
-	iterStart      string
-	iterDuration   int
 )
 
 func init() {
@@ -22,10 +19,10 @@ func init() {
 	iterationsCmd.AddCommand(iterationsCurrentCmd)
 
 	iterationsListCmd.Flags().IntVar(&iterProjectNum, "project-number", 0, "Project number (required)")
-	iterationsListCmd.MarkFlagRequired("project-number")
+	_ = iterationsListCmd.MarkFlagRequired("project-number")
 
 	iterationsCurrentCmd.Flags().IntVar(&iterProjectNum, "project-number", 0, "Project number (required)")
-	iterationsCurrentCmd.MarkFlagRequired("project-number")
+	_ = iterationsCurrentCmd.MarkFlagRequired("project-number")
 }
 
 var iterationsCmd = &cobra.Command{
@@ -38,7 +35,7 @@ var iterationsListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List iterations for a project",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -110,7 +107,7 @@ var iterationsListCmd = &cobra.Command{
 					} `json:"completedIterations"`
 				} `json:"configuration"`
 			}
-			json.Unmarshal(raw, &field)
+			_ = json.Unmarshal(raw, &field)
 			if field.Configuration == nil {
 				continue
 			}
@@ -151,7 +148,7 @@ var iterationsCurrentCmd = &cobra.Command{
 	Use:   "current",
 	Short: "Show the current active iteration",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -192,7 +189,7 @@ var iterationsCurrentCmd = &cobra.Command{
 				} `json:"projectV2"`
 			} `json:"organization"`
 		}
-		json.Unmarshal(data, &resp)
+		_ = json.Unmarshal(data, &resp)
 
 		for _, raw := range resp.Organization.ProjectV2.Fields.Nodes {
 			var field struct {
@@ -205,7 +202,7 @@ var iterationsCurrentCmd = &cobra.Command{
 					} `json:"iterations"`
 				} `json:"configuration"`
 			}
-			json.Unmarshal(raw, &field)
+			_ = json.Unmarshal(raw, &field)
 			if field.Configuration == nil || len(field.Configuration.Iterations) == 0 {
 				continue
 			}

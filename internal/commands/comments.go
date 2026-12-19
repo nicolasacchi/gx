@@ -40,7 +40,7 @@ var commentsListCmd = &cobra.Command{
 	Short: "List comments on an issue",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -51,7 +51,7 @@ var commentsListCmd = &cobra.Command{
 		}
 
 		var comments []json.RawMessage
-		json.Unmarshal(data, &comments)
+		_ = json.Unmarshal(data, &comments)
 		fmt.Fprintf(os.Stderr, "comments: %d\n", len(comments))
 
 		var rows []map[string]any
@@ -62,7 +62,7 @@ var commentsListCmd = &cobra.Command{
 				Body      string                 `json:"body"`
 				CreatedAt string                 `json:"created_at"`
 			}
-			json.Unmarshal(raw, &cm)
+			_ = json.Unmarshal(raw, &cm)
 			body := cm.Body
 			if len(body) > 200 {
 				body = body[:197] + "..."
@@ -97,7 +97,7 @@ Examples:
   gx comments add 123 --file update.md --upload-local-images`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -144,7 +144,7 @@ body when neither --body nor --file is given. --upload-local-images works as on
 'comments add'.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}
@@ -198,7 +198,7 @@ var commentsDeleteCmd = &cobra.Command{
 	Short: "Delete a comment by its comment ID",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		c, err := getClient(cmd)
+		c, err := getClient()
 		if err != nil {
 			return err
 		}

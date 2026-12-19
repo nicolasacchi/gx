@@ -25,8 +25,8 @@ func init() {
 
 	configAddCmd.Flags().StringVar(&configOwner, "owner", "", "GitHub org/user (required)")
 	configAddCmd.Flags().StringVar(&configRepo, "repo", "", "Repository name (required)")
-	configAddCmd.MarkFlagRequired("owner")
-	configAddCmd.MarkFlagRequired("repo")
+	_ = configAddCmd.MarkFlagRequired("owner")
+	_ = configAddCmd.MarkFlagRequired("repo")
 }
 
 var configCmd = &cobra.Command{
@@ -46,7 +46,7 @@ var configAddCmd = &cobra.Command{
 			return err
 		}
 		if !quietFlag {
-			fmt.Fprintf(cmd.OutOrStdout(), "Project %q saved\n", args[0])
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Project %q saved\n", args[0])
 		}
 		return nil
 	},
@@ -116,7 +116,7 @@ var configCurrentCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("no config file")
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), cfg.DefaultProject)
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), cfg.DefaultProject)
 		return nil
 	},
 }

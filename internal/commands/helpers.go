@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/nicolasacchi/gx/internal/client"
 	"net/url"
 	"os"
 	"strconv"
+
+	"github.com/nicolasacchi/gx/internal/client"
 )
 
 // flattenIssue converts a GitHub REST API issue into a flat map.
