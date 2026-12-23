@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/nicolasacchi/clicore/cobrahelp"
 	"github.com/nicolasacchi/gx/internal/client"
 	"github.com/nicolasacchi/gx/internal/config"
 	"github.com/nicolasacchi/gx/internal/output"
@@ -87,4 +88,10 @@ func init() {
 	rootCmd.PersistentFlags().IntVar(&limitFlag, "limit", 50, "Max results")
 	rootCmd.PersistentFlags().BoolVarP(&verboseFlag, "verbose", "v", false, "Print request/response details to stderr")
 	rootCmd.PersistentFlags().BoolVarP(&quietFlag, "quiet", "q", false, "Suppress non-error output")
+
+	cobrahelp.Compact(rootCmd, map[string]string{
+		"jq":      "<gjson, not jq>",
+		"project": "<name in config.toml, not a board>",
+		"repo":    "<name, without the owner>",
+	}, "token")
 }

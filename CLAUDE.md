@@ -15,6 +15,8 @@ Resolution order (first non-empty wins):
 
 ## Global Flags
 
+Subcommand help pages only name these flags (`cobrahelp.Compact` in `root.go`, generated from the definitions); `gx --help` describes them. A flag whose value needs more than its type gets a short text there.
+
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--owner` | `GX_OWNER` | GitHub org/user |
