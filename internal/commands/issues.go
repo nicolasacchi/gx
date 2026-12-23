@@ -65,7 +65,7 @@ func init() {
 
 	issuesListCmd.Flags().StringVar(&issueState, "state", "open", "Filter by state: open, closed, all")
 	issuesListCmd.Flags().StringSliceVar(&issueLabel, "label", nil, "Filter by labels")
-	issuesListCmd.Flags().StringVar(&issueMilestone, "milestone", "", "Filter by milestone title")
+	issuesListCmd.Flags().StringVar(&issueMilestone, "milestone", "", "Filter by milestone title or number, \"none\" or \"*\" (any)")
 	issuesListCmd.Flags().StringVar(&issueAssignee, "assignee", "", "Filter by assignee")
 
 	issuesCreateCmd.Flags().StringVar(&issueTitle, "title", "", "Issue title (required)")
@@ -134,7 +134,11 @@ var issuesListCmd = &cobra.Command{
 			params.Set("labels", strings.Join(issueLabel, ","))
 		}
 		if issueMilestone != "" {
-			params.Set("milestone", issueMilestone)
+			filter, err := milestoneFilter(c, issueMilestone)
+			if err != nil {
+				return err
+			}
+			params.Set("milestone", filter)
 		}
 		if issueAssignee != "" {
 			params.Set("assignee", issueAssignee)
@@ -566,6 +570,22 @@ func resolveMilestoneNumber(c *client.Client, title string) (int, error) {
 		}
 	}
 	return 0, fmt.Errorf("milestone %q not found", title)
+}
+
+// milestoneFilter turns --milestone into the value the issue list takes: the
+// number of the milestone, or "none" / "*" as they are. GitHub refuses a title.
+func milestoneFilter(c *client.Client, value string) (string, error) {
+	if value == "none" || value == "*" {
+		return value, nil
+	}
+	number, err := resolveMilestoneNumber(c, value)
+	if err == nil {
+		return strconv.Itoa(number), nil
+	}
+	if _, notNumber := strconv.ParseUint(value, 10, 31); notNumber == nil {
+		return value, nil
+	}
+	return "", err
 }
 
 var issuesTransferCmd = &cobra.Command{
