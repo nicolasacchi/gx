@@ -46,7 +46,7 @@ func SetVersion(v string) {
 }
 
 func Execute() error {
-	err := rootCmd.Execute()
+	err := cobrahelp.Execute(rootCmd)
 	if err != nil {
 		if errors.Is(err, client.ErrDryRun) {
 			return nil // intended mutation already printed; --dry-run exits 0
@@ -85,7 +85,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&projectFlag, "project", "", "Named project from config file")
 	rootCmd.PersistentFlags().BoolVar(&jsonFlag, "json", false, "Force JSON output (auto-enabled when piped)")
 	rootCmd.PersistentFlags().StringVar(&jqFlag, "jq", "", "Apply gjson path filter to JSON output")
-	rootCmd.PersistentFlags().IntVar(&limitFlag, "limit", 50, "Max results")
+	rootCmd.PersistentFlags().IntVar(&limitFlag, "limit", 50, "Max results (0 = all)")
 	rootCmd.PersistentFlags().BoolVarP(&verboseFlag, "verbose", "v", false, "Print request/response details to stderr")
 	rootCmd.PersistentFlags().BoolVarP(&quietFlag, "quiet", "q", false, "Suppress non-error output")
 

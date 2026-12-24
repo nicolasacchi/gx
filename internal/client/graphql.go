@@ -34,9 +34,9 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 	var result struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
-			Message    string   `json:"message"`
-			Type       string   `json:"type"`
-			Path       []string `json:"path"`
+			Message    string `json:"message"`
+			Type       string `json:"type"`
+			Path       []any  `json:"path"` // field names and list indexes
 			Extensions struct {
 				Code string `json:"code"`
 			} `json:"extensions"`
@@ -50,7 +50,11 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 	if len(result.Errors) > 0 {
 		msg := result.Errors[0].Message
 		if p := result.Errors[0].Path; len(p) > 0 {
-			msg = fmt.Sprintf("%s (at %s)", msg, strings.Join(p, "."))
+			parts := make([]string, len(p))
+			for i, element := range p {
+				parts[i] = fmt.Sprint(element)
+			}
+			msg = fmt.Sprintf("%s (at %s)", msg, strings.Join(parts, "."))
 		}
 		kind := result.Errors[0].Type
 		if kind == "" {

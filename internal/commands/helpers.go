@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/nicolasacchi/gx/internal/client"
 )
@@ -145,16 +146,14 @@ func listRealIssues(c *client.Client, params url.Values, limit int) (json.RawMes
 	if limit > 0 && limit < perPage {
 		perPage = limit
 	}
-	const maxPages = 50
-	var collected []json.RawMessage
-	for page := 1; page <= maxPages; page++ {
-		q := url.Values{}
-		for k, v := range params {
-			q[k] = v
-		}
-		q.Set("per_page", strconv.Itoa(perPage))
-		q.Set("page", strconv.Itoa(page))
-		data, err := c.Get(context.Background(), "issues", q)
+	q := url.Values{}
+	for k, v := range params {
+		q[k] = v
+	}
+	q.Set("per_page", strconv.Itoa(perPage))
+	collected := []json.RawMessage{}
+	for q != nil {
+		data, next, err := c.GetPage(context.Background(), "issues", q)
 		if err != nil {
 			return nil, err
 		}
@@ -167,9 +166,88 @@ func listRealIssues(c *client.Client, params url.Values, limit int) (json.RawMes
 			collected = collected[:limit]
 			break
 		}
-		if len(items) < perPage {
-			break
-		}
+		q = next
 	}
 	return json.Marshal(collected)
+}
+
+// listPages pages through a repo-scoped REST list until limit rows are
+// collected (limit <= 0 means all) or a page comes back short. It asks for one
+// row over the limit, so that more tells whether others exist. params must not
+// contain page/per_page.
+func listPages(c *client.Client, path string, params url.Values, limit int) (rows []json.RawMessage, more bool, err error) {
+	perPage := 100
+	if limit > 0 && limit < perPage {
+		perPage = limit + 1
+	}
+	for page := 1; ; page++ {
+		q := url.Values{"per_page": {strconv.Itoa(perPage)}, "page": {strconv.Itoa(page)}}
+		for k, v := range params {
+			q[k] = v
+		}
+		data, err := c.Get(context.Background(), path, q)
+		if err != nil {
+			return nil, false, err
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(data, &items); err != nil {
+			return nil, false, fmt.Errorf("unexpected %s response: %w", path, err)
+		}
+		rows = append(rows, items...)
+		if limit > 0 && len(rows) > limit {
+			return rows[:limit], true, nil
+		}
+		if len(items) < perPage {
+			return rows, false, nil
+		}
+	}
+}
+
+// moreNote is the end of a "labels: 50" line when --limit stopped the list.
+func moreNote(more bool, limit int) string {
+	if !more {
+		return ""
+	}
+	return fmt.Sprintf(" (stopped at --limit %d, there are more; --limit 0 = all)", limit)
+}
+
+// pageInfo is the cursor of a GraphQL connection.
+type pageInfo struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
+}
+
+// afterArg renders the "after" argument of a GraphQL connection.
+func afterArg(cursor string) string {
+	if cursor == "" {
+		return ""
+	}
+	return fmt.Sprintf(", after: %q", cursor)
+}
+
+// dropBodies leaves the issue bodies out of a list (they are most of its size)
+// and says so on stderr. The bodies stay with --full, or when --jq asks for them.
+func dropBodies(rows json.RawMessage) json.RawMessage {
+	if fullFlag || strings.Contains(jqFlag, "body") || !isJSONMode() {
+		return rows
+	}
+	var issues []map[string]any
+	if json.Unmarshal(rows, &issues) != nil {
+		return rows
+	}
+	dropped := false
+	for _, issue := range issues {
+		if _, ok := issue["body"]; ok {
+			delete(issue, "body")
+			dropped = true
+		}
+	}
+	if !dropped {
+		return rows
+	}
+	if !quietFlag {
+		fmt.Fprintln(os.Stderr, "note: field left out: body; --full adds it ('gx issues get <number>' for one issue)")
+	}
+	out, _ := json.Marshal(issues)
+	return out
 }

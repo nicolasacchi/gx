@@ -1,11 +1,13 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/BurntSushi/toml"
 	cliconfig "github.com/nicolasacchi/clicore/config"
@@ -46,7 +48,7 @@ func loadConfigFile() (*Config, error) {
 	}
 	var cfg Config
 	if _, err := toml.DecodeFile(path, &cfg); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("config file %s: %w", path, cliconfig.SafeParseError(err))
 	}
 	return &cfg, nil
 }
@@ -79,6 +81,29 @@ func resolveProject(cfg *Config, projectFlag string) *Project {
 	return nil
 }
 
+// projectFor returns the project to read credentials from, nil when there is
+// none. A file that is there but cannot be read is an error, and so is a
+// --project that is not in it: falling back to the environment would use the
+// credentials of another account without a word.
+func projectFor(projectFlag string) (*Project, error) {
+	cfg, err := loadConfigFile()
+	if err != nil {
+		_, pathErr := configFilePath()
+		if pathErr == nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return nil, err
+		}
+		if projectFlag != "" {
+			return nil, fmt.Errorf("project %q not found: there is no config file", projectFlag)
+		}
+		return nil, nil
+	}
+	p := resolveProject(cfg, projectFlag)
+	if p == nil && projectFlag != "" {
+		return nil, fmt.Errorf("project %q not found in the config file ('gx config list' shows the names)", projectFlag)
+	}
+	return p, nil
+}
+
 // ghAuthToken reads the token from gh CLI.
 func ghAuthToken() string {
 	cmd := exec.Command("gh", "auth", "token")
@@ -94,8 +119,11 @@ func LoadCredentials(tokenFlag, ownerFlag, repoFlag, projectFlag string) (*Crede
 	creds := &Credentials{}
 
 	// Config file for defaults
-	cfg, _ := loadConfigFile()
-	if p := resolveProject(cfg, projectFlag); p != nil {
+	p, err := projectFor(projectFlag)
+	if err != nil {
+		return nil, err
+	}
+	if p != nil {
 		creds.Token = p.Token
 		creds.Owner = p.Owner
 		creds.Repo = p.Repo
@@ -143,8 +171,11 @@ func LoadCredentials(tokenFlag, ownerFlag, repoFlag, projectFlag string) (*Crede
 
 func AddProject(name, owner, repo string) error {
 	cfg, err := loadConfigFile()
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		cfg = &Config{}
+	} else if err != nil {
+		// Saving over a file that does not parse would erase every project in it.
+		return err
 	}
 	if cfg.Projects == nil {
 		cfg.Projects = make(map[string]*Project)
@@ -157,9 +188,9 @@ func AddProject(name, owner, repo string) error {
 }
 
 func RemoveProject(name string) error {
-	cfg, err := loadConfigFile()
+	cfg, err := ListProjects()
 	if err != nil {
-		return fmt.Errorf("no config file found")
+		return err
 	}
 	if _, ok := cfg.Projects[name]; !ok {
 		return fmt.Errorf("project %q not found", name)
@@ -176,9 +207,9 @@ func RemoveProject(name string) error {
 }
 
 func SetDefaultProject(name string) error {
-	cfg, err := loadConfigFile()
+	cfg, err := ListProjects()
 	if err != nil {
-		return fmt.Errorf("no config file found")
+		return err
 	}
 	if _, ok := cfg.Projects[name]; !ok {
 		return fmt.Errorf("project %q not found", name)
@@ -187,8 +218,14 @@ func SetDefaultProject(name string) error {
 	return saveConfigFile(cfg)
 }
 
+// ListProjects reads the config file. It fails when there is no file and when
+// the file does not parse, with a message that tells the two apart.
 func ListProjects() (*Config, error) {
-	return loadConfigFile()
+	cfg, err := loadConfigFile()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no config file found; run 'gx config add' first")
+	}
+	return cfg, err
 }
 
 func MaskToken(token string) string {

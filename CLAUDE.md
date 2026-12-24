@@ -25,7 +25,7 @@ Subcommand help pages only name these flags (`cobrahelp.Compact` in `root.go`, g
 | `--project` | — | Named project from config |
 | `--json` | false | Force JSON output |
 | `--jq` | — | gjson filter path |
-| `--limit` | 50 | Max results |
+| `--limit` | 50 | Max results. `0` = all, over as many pages as needed (`search`: up to the 1,000 results GitHub returns). When the limit stops `labels list`, `comments list`, `milestones list`, `issues timeline` or `issues linked-prs`, stderr says "there are more"; `search` prints the total |
 | `--verbose` | false | Print requests to stderr |
 | `--quiet` | false | Suppress non-error output |
 | `--yes` / `--confirm` | false | Confirm destructive operations (`bulk close/edit`, `comments delete`, `artifacts delete`) |
@@ -35,7 +35,7 @@ Subcommand help pages only name these flags (`cobrahelp.Compact` in `root.go`, g
 
 ### issues (REST)
 ```bash
-gx issues list --label "type:bug" --state open --milestone "v2.1"
+gx issues list --label "type:bug" --state open --milestone "v2.1"   # no bodies in the JSON; --full adds them
 gx issues get 123
 gx issues types                                   # list valid org issue types for --type
 gx issues create --title "Fix" --type "Bug" --label "type:bug" --milestone "v2.1"
@@ -82,7 +82,7 @@ gx milestones issues 1
 ### iterations (GraphQL — sprint equivalent)
 ```bash
 gx iterations list --project-number 1
-gx iterations current --project-number 1
+gx iterations current --project-number 1           # the one that holds today's (local) date; null between two sprints
 ```
 
 ### items (GraphQL — auto-resolves field/option IDs)
@@ -117,7 +117,7 @@ gx items archive 123 --project-number 1              # archive done item
 
 ### issues timeline, linked-prs, pin, lock (REST + GraphQL)
 ```bash
-gx issues timeline 123 --limit 20                    # event history
+gx issues timeline 123 --limit 0                     # event history, oldest first
 gx issues linked-prs 123                             # PRs that reference/close this issue
 gx issues pin 123                                    # pin issue
 gx issues unpin 123
@@ -141,7 +141,9 @@ resolve to "the first 100 open issues" and silently close live tickets; (2) they
 **refuse unless `--yes`/`--confirm`** is passed, exiting code `6` (`write_locked`)
 otherwise. `--dry-run` prints the match count and the intended change without
 sending. Automation must pass `--yes` explicitly so destructive intent is
-recorded on the command line. The same gate guards `comments delete`
+recorded on the command line. When some issues fail, the others are still processed, the `done:` line
+counts both, and the exit code is that of the last error (403 → 2, 429 → 5). Removing a label that an
+issue does not have is not a failure. The same gate guards `comments delete`
 and `artifacts delete`.
 
 ### artifacts (REST — documents and links attached to an issue)
@@ -270,6 +272,9 @@ gx config add production --owner acme --repo webapp
 gx open 123
 ```
 
+`issues list` and `search` leave the issue `body` out of the JSON rows, with a note on stderr: `--full` adds it, and
+a `--jq` filter that names `body` keeps it. `milestones issues` and `issues get` always include it.
+
 `overview` returns `open_issues` and `must_do_count` (one GraphQL query with `totalCount`, no pull requests),
 `open_bugs` (REST `type=Bug`, the native issue type, all pages, no pull requests) and `milestones`. When the label
 `must-do` or the type `Bug` does not exist the number is `null`, never 0, with `must_do_reason` / `open_bugs_reason`;
@@ -299,7 +304,7 @@ a failed request gives `<name>_error` instead.
 > write (e.g. `gx --dry-run items set … --status Draft`) is **applied**, in any flag position. Check
 > `gx --version` and reinstall from `main` (`make install`) before relying on `--dry-run`.
 
-Shared table (`clicore/cierrors.ExitCodeFor`), where 400/409/422 map to 3 (shared table since clicore v0.1.7), refined locally in `APIError.ExitCode` for 413, GraphQL error types (GraphQL answers HTTP 200) and the local kinds `validation` (3), `forbidden` (2) and `rate_limited` (5, a rate-limit 403). Auth was `3` before v1.0.0-6, now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0). REST API version header: `2026-03-10`.
+Shared table (`clicore/cierrors.ExitCodeFor`), where 400/409/422 map to 3 (shared table since clicore v0.1.7), refined locally in `APIError.ExitCode` for 413, GraphQL error types (GraphQL answers HTTP 200) and the local kinds `validation` (3), `forbidden` (2) and `rate_limited` (5, a rate-limit 403). Auth was `3` before v1.0.0-6, now `2`. `issues list`, `milestones issues` and `bulk` skip pull requests (v1.1.0) and follow the Link header to the last page: GitHub refuses page numbers from 10,000 rows on, only its cursor goes further. REST API version header: `2026-03-10`.
 
 ## Architecture
 

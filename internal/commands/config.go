@@ -73,7 +73,7 @@ var configListCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.ListProjects()
 		if err != nil {
-			return fmt.Errorf("no config file; run 'gx config add' first")
+			return err
 		}
 		var rows []map[string]any
 		for name, p := range cfg.Projects {
@@ -114,7 +114,7 @@ var configCurrentCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.ListProjects()
 		if err != nil {
-			return fmt.Errorf("no config file")
+			return err
 		}
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), cfg.DefaultProject)
 		return nil
@@ -140,7 +140,7 @@ func dryRunConfigWrite(change string) error {
 func requireConfiguredProject(name string) error {
 	cfg, err := config.ListProjects()
 	if err != nil {
-		return fmt.Errorf("no config file found")
+		return err
 	}
 	if _, ok := cfg.Projects[name]; !ok {
 		return fmt.Errorf("project %q not found", name)

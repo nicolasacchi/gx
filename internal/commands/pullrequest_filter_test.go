@@ -23,8 +23,9 @@ func prMixServer(t *testing.T, pages *[]string) {
 			return
 		}
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		page = max(page, 1)
 		per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
-		*pages = append(*pages, r.URL.Query().Get("page"))
+		*pages = append(*pages, strconv.Itoa(page))
 		var items []string
 		for n := (page-1)*per + 1; n <= page*per && n <= 12; n++ {
 			if n%3 == 0 {
@@ -33,6 +34,7 @@ func prMixServer(t *testing.T, pages *[]string) {
 				items = append(items, fmt.Sprintf(`{"number":%d,"title":"i","state":"open","pull_request":null}`, n))
 			}
 		}
+		linkNext(w, r, 12)
 		_, _ = w.Write([]byte("[" + strings.Join(items, ",") + "]"))
 	}))
 	restore := client.OverrideEndpoints(srv.URL, srv.URL)

@@ -41,7 +41,7 @@ gh auth login
 export GITHUB_TOKEN=ghp_...
 
 # List issues
-gx issues list --owner myorg --repo myrepo --label "type:bug"
+gx issues list --owner myorg --repo myrepo --label "type:bug"   # --full adds the issue bodies to the JSON
 
 # Sub-issues (the killer feature)
 gx sub-issues list 123

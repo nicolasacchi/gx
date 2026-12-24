@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -95,6 +96,8 @@ type request struct {
 	// dryRunNote, when set, replaces the default "would METHOD URL + body"
 	// notice (used for uploads, whose body is binary).
 	dryRunNote string
+	// header, when set, receives the headers of a successful answer.
+	header *http.Header
 }
 
 func (c *Client) repoPath(path string) string {
@@ -231,6 +234,9 @@ func (c *Client) do(ctx context.Context, r request) (json.RawMessage, error) {
 			return nil, apiErr
 		}
 
+		if r.header != nil {
+			*r.header = resp.Header
+		}
 		if resp.StatusCode == 204 || len(respBody) == 0 {
 			return json.RawMessage("null"), nil
 		}
@@ -303,6 +309,12 @@ func (c *Client) GetAbsolute(ctx context.Context, absoluteURL string) (json.RawM
 	return c.doRequest(ctx, "GET", absoluteURL, nil)
 }
 
+// GetRoot performs a REST GET request on a path outside the repository, such
+// as search/issues.
+func (c *Client) GetRoot(ctx context.Context, path string, params url.Values) (json.RawMessage, error) {
+	return c.doRequest(ctx, "GET", baseURL+"/"+path+"?"+params.Encode(), nil)
+}
+
 // Get performs a REST GET request on a repo-scoped path.
 func (c *Client) Get(ctx context.Context, path string, params url.Values) (json.RawMessage, error) {
 	u := c.repoPath(path)
@@ -310,6 +322,28 @@ func (c *Client) Get(ctx context.Context, path string, params url.Values) (json.
 		u += "?" + params.Encode()
 	}
 	return c.doRequest(ctx, "GET", u, nil)
+}
+
+var nextLink = regexp.MustCompile(`<([^>]*)>;\s*rel="next"`)
+
+// GetPage is Get for one page of a list. next holds the parameters of the page
+// that follows, nil on the last one. They come from the Link header, because a
+// long list (issues past 10,000 rows) refuses page numbers and wants the cursor
+// that GitHub puts there.
+func (c *Client) GetPage(ctx context.Context, path string, params url.Values) (data json.RawMessage, next url.Values, err error) {
+	var header http.Header
+	data, err = c.do(ctx, request{method: http.MethodGet, url: c.repoPath(path) + "?" + params.Encode(), header: &header})
+	if err != nil {
+		return nil, nil, err
+	}
+	if m := nextLink.FindStringSubmatch(header.Get("Link")); m != nil {
+		u, err := url.Parse(m[1])
+		if err != nil {
+			return nil, nil, fmt.Errorf("next page of %s: %w", path, err)
+		}
+		next = u.Query()
+	}
+	return data, next, nil
 }
 
 // Post performs a REST POST request on a repo-scoped path.
