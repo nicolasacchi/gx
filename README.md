@@ -72,6 +72,9 @@ gx artifacts get 123 1 --body-only > plan.md          # read back, edit, save ag
 gx artifacts edit 123 1 --body-file plan.md
 ```
 
+Lists print a count line on stderr (`labels: 50`), with a note when `--limit` cut them ("there are more"). `--quiet` hides
+success messages and tips, but this line and its note stay; add `2>/dev/null` to drop them, which also hides errors.
+
 ## Artifacts
 
 `gx artifacts` manages GitHub's [issue artifacts](https://docs.github.com/en/rest/issues/artifacts): Markdown and

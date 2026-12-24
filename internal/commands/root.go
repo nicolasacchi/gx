@@ -87,7 +87,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&jqFlag, "jq", "", "Apply gjson path filter to JSON output")
 	rootCmd.PersistentFlags().IntVar(&limitFlag, "limit", 50, "Max results (0 = all)")
 	rootCmd.PersistentFlags().BoolVarP(&verboseFlag, "verbose", "v", false, "Print request/response details to stderr")
-	rootCmd.PersistentFlags().BoolVarP(&quietFlag, "quiet", "q", false, "Suppress non-error output")
+	rootCmd.PersistentFlags().BoolVarP(&quietFlag, "quiet", "q", false, "Suppress success messages and tips; the count line of a list, with its note when --limit cut it, stays on stderr")
 
 	cobrahelp.Compact(rootCmd, map[string]string{
 		"jq":      "<gjson, not jq>",
