@@ -27,7 +27,7 @@ Subcommand help pages only name these flags (`cobrahelp.Compact` in `root.go`, g
 | `--jq` | — | gjson filter path |
 | `--limit` | 50 | Max results. `0` = all, over as many pages as needed (`search`: up to the 1,000 results GitHub returns). When the limit stops `issues list`, `milestones issues`, `board list`, `labels list`, `comments list`, `milestones list`, `issues timeline` or `issues linked-prs`, stderr says "there are more"; `search` prints the total |
 | `--verbose` | false | Print requests to stderr |
-| `--quiet` | false | Suppress non-error output |
+| `--quiet` | false | Suppress success messages and tips. The count line of a list (`labels: 50`) and the note on it that the list was cut ("there are more") stay on stderr, so a script can see an incomplete list |
 | `--yes` / `--confirm` | false | Confirm destructive operations (`bulk close/edit`, `comments delete`, `artifacts delete`) |
 | `--dry-run` | false | Enforced in the client for EVERY write (REST POST/PATCH/PUT/DELETE, GraphQL mutations, attachment uploads) and for the local `config add/remove/use` writes: prints the intended mutation to stderr and exits 0 without sending. Reads (GET, GraphQL queries) still run. A command with several mutations stops at, and shows, the first one (`artifacts create` shows them all). Position-independent: `gx --dry-run items set …`, `gx items --dry-run set …` and `gx items set … --dry-run` are equivalent (tested) |
 
