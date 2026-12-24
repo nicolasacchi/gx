@@ -230,7 +230,7 @@ func fetchFilteredIssues(c *client.Client) ([]int, error) {
 
 	// Pull requests are excluded and all pages are walked, so a bulk operation
 	// never touches PRs nor silently stops at the first 100 matches.
-	data, err := listRealIssues(c, params, 0)
+	data, _, err := listRealIssues(c, params, 0)
 	if err != nil {
 		return nil, err
 	}

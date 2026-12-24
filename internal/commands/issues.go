@@ -148,12 +148,12 @@ var issuesListCmd = &cobra.Command{
 			params.Set("assignee", issueAssignee)
 		}
 
-		data, err := listRealIssues(c, params, limitFlag)
+		data, more, err := listRealIssues(c, params, limitFlag)
 		if err != nil {
 			return err
 		}
 
-		return printData("issues.list", dropBodies(flattenIssues(data)))
+		return printData("issues.list", dropBodies(flattenIssues(data, moreNote(more, limitFlag))))
 	},
 }
 

@@ -83,15 +83,16 @@ func flattenIssue(raw json.RawMessage) map[string]any {
 	return flat
 }
 
-// flattenIssues flattens an array of GitHub issues.
-func flattenIssues(data json.RawMessage) json.RawMessage {
+// flattenIssues flattens an array of GitHub issues. note is the end of the
+// "issues: 50 results" line, see moreNote.
+func flattenIssues(data json.RawMessage, note string) json.RawMessage {
 	var issues []json.RawMessage
 	if json.Unmarshal(data, &issues) != nil {
 		return data
 	}
 
 	issues = dropPullRequests(issues)
-	fmt.Fprintf(os.Stderr, "issues: %d results\n", len(issues))
+	fmt.Fprintf(os.Stderr, "issues: %d results%s\n", len(issues), note)
 
 	var flattened []map[string]any
 	for _, raw := range issues {
@@ -140,11 +141,12 @@ func dropPullRequests(items []json.RawMessage) []json.RawMessage {
 
 // listRealIssues pages through the REST issues endpoint, discarding pull
 // requests, until limit real issues are collected (limit <= 0 means all) or
-// the results run out. params must not contain page/per_page.
-func listRealIssues(c *client.Client, params url.Values, limit int) (json.RawMessage, error) {
+// the results run out. It looks for one issue over the limit, so that more
+// tells whether others exist. params must not contain page/per_page.
+func listRealIssues(c *client.Client, params url.Values, limit int) (issues json.RawMessage, more bool, err error) {
 	perPage := 100
 	if limit > 0 && limit < perPage {
-		perPage = limit
+		perPage = limit + 1
 	}
 	q := url.Values{}
 	for k, v := range params {
@@ -155,20 +157,21 @@ func listRealIssues(c *client.Client, params url.Values, limit int) (json.RawMes
 	for q != nil {
 		data, next, err := c.GetPage(context.Background(), "issues", q)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		var items []json.RawMessage
 		if err := json.Unmarshal(data, &items); err != nil {
-			return nil, fmt.Errorf("unexpected issues response: %w", err)
+			return nil, false, fmt.Errorf("unexpected issues response: %w", err)
 		}
 		collected = append(collected, dropPullRequests(items)...)
-		if limit > 0 && len(collected) >= limit {
-			collected = collected[:limit]
+		if limit > 0 && len(collected) > limit {
+			collected, more = collected[:limit], true
 			break
 		}
 		q = next
 	}
-	return json.Marshal(collected)
+	issues, err = json.Marshal(collected)
+	return issues, more, err
 }
 
 // listPages pages through a repo-scoped REST list until limit rows are

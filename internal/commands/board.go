@@ -35,9 +35,23 @@ var boardListCmd = &cobra.Command{
 			return err
 		}
 
-		query := fmt.Sprintf(`{
+		type project struct {
+			Number int    `json:"number"`
+			Title  string `json:"title"`
+			Closed bool   `json:"closed"`
+			URL    string `json:"url"`
+		}
+		var projects []project
+		var more bool
+		for cursor := ""; ; {
+			first := 100
+			if limitFlag > 0 {
+				first = min(first, limitFlag-len(projects))
+			}
+			data, err := c.GraphQL(context.Background(), fmt.Sprintf(`{
 			organization(login: %q) {
-				projectsV2(first: 20) {
+				projectsV2(first: %d%s) {
+					pageInfo { hasNextPage endCursor }
 					nodes {
 						number
 						title
@@ -46,29 +60,32 @@ var boardListCmd = &cobra.Command{
 					}
 				}
 			}
-		}`, c.Owner())
-
-		data, err := c.GraphQL(context.Background(), query, nil)
-		if err != nil {
-			return err
+		}`, c.Owner(), first, afterArg(cursor)), nil)
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Organization struct {
+					ProjectsV2 struct {
+						PageInfo pageInfo  `json:"pageInfo"`
+						Nodes    []project `json:"nodes"`
+					} `json:"projectsV2"`
+				} `json:"organization"`
+			}
+			if err := json.Unmarshal(data, &resp); err != nil {
+				return fmt.Errorf("unexpected projects response: %w", err)
+			}
+			page := resp.Organization.ProjectsV2
+			projects = append(projects, page.Nodes...)
+			more = page.PageInfo.HasNextPage && page.PageInfo.EndCursor != cursor
+			if !more || (limitFlag > 0 && len(projects) >= limitFlag) {
+				break
+			}
+			cursor = page.PageInfo.EndCursor
 		}
 
-		var resp struct {
-			Organization struct {
-				ProjectsV2 struct {
-					Nodes []struct {
-						Number int    `json:"number"`
-						Title  string `json:"title"`
-						Closed bool   `json:"closed"`
-						URL    string `json:"url"`
-					} `json:"nodes"`
-				} `json:"projectsV2"`
-			} `json:"organization"`
-		}
-		_ = json.Unmarshal(data, &resp) // best effort: missing fields stay zero
-
-		var rows []map[string]any
-		for _, p := range resp.Organization.ProjectsV2.Nodes {
+		rows := []map[string]any{}
+		for _, p := range projects {
 			state := "open"
 			if p.Closed {
 				state = "closed"
@@ -80,10 +97,7 @@ var boardListCmd = &cobra.Command{
 				"url":    p.URL,
 			})
 		}
-		if rows == nil {
-			rows = []map[string]any{}
-		}
-		fmt.Fprintf(os.Stderr, "projects: %d\n", len(rows))
+		fmt.Fprintf(os.Stderr, "projects: %d%s\n", len(rows), moreNote(more, limitFlag))
 		out, _ := json.Marshal(rows)
 		return printData("board.list", out)
 	},

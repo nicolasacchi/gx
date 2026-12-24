@@ -126,6 +126,68 @@ func TestIssueListsReadEveryPage(t *testing.T) {
 	}
 }
 
+// Half of the rows are pull requests: the note is about issues, not rows.
+func TestIssueListsSayWhenTheLimitCutsThem(t *testing.T) {
+	const total = 230 // 115 issues, the last row is a pull request
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
+		linkNext(w, r, total)
+		_, _ = io.WriteString(w, restPage(r, total, func(n int) string {
+			if n%2 == 0 {
+				return fmt.Sprintf(`{"number":%d,"title":"t","pull_request":{"url":"u"}}`, n)
+			}
+			return fmt.Sprintf(`{"number":%d,"title":"t"}`, n)
+		}))
+	})
+	for _, list := range [][]string{{"issues", "list"}, {"milestones", "issues", "7"}} {
+		for _, tt := range []struct {
+			limit string
+			want  int
+			cut   bool
+		}{{"50", 50, true}, {"100", 100, true}, {"114", 114, true}, {"115", 115, false}, {"0", 115, false}} {
+			out, stderr, err := runGxBoth(t, append(list[:len(list):len(list)], "--limit", tt.limit)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(rowsOf(t, out)); got != tt.want {
+				t.Errorf("%v --limit %s: %d rows, want %d", list, tt.limit, got, tt.want)
+			}
+			if cut := strings.Contains(stderr, "there are more"); cut != tt.cut {
+				t.Errorf("%v --limit %s: note about more issues = %v, want %v: %s", list, tt.limit, cut, tt.cut, stderr)
+			}
+		}
+	}
+}
+
+func TestBoardListPages(t *testing.T) {
+	const total = 130
+	firstProjects := regexp.MustCompile(`projectsV2\(first: (\d+)`)
+	after := regexp.MustCompile(`projectsV2\(first: \d+, after: "(\d+)"`)
+	serve(t, func(w http.ResponseWriter, r *http.Request) {
+		q := graphqlQuery(r)
+		_, _ = fmt.Fprintf(w, `{"data":{"organization":{"projectsV2":%s}}}`,
+			connection(total, submatch(firstProjects, q), submatch(after, q), func(n int) string {
+				return fmt.Sprintf(`{"number":%d,"title":"p"}`, n)
+			}))
+	})
+	for _, tt := range []struct {
+		limit string
+		want  int
+		cut   bool
+	}{{"50", 50, true}, {"120", 120, true}, {"130", total, false}, {"0", total, false}} {
+		out, stderr, err := runGxBoth(t, "board", "list", "--limit", tt.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := rowsOf(t, out)
+		if len(rows) != tt.want || rows[len(rows)-1]["number"] != float64(tt.want) {
+			t.Errorf("--limit %s: %d projects, want %d", tt.limit, len(rows), tt.want)
+		}
+		if cut := strings.Contains(stderr, "there are more"); cut != tt.cut {
+			t.Errorf("--limit %s: note = %v, want %v: %s", tt.limit, cut, tt.cut, stderr)
+		}
+	}
+}
+
 func TestRestListsPage(t *testing.T) {
 	const total = 230
 	serve(t, func(w http.ResponseWriter, r *http.Request) {
