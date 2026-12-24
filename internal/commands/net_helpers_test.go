@@ -149,7 +149,7 @@ func TestWarnDroppedAssignees(t *testing.T) {
 
 func TestFlattenIssues(t *testing.T) {
 	data := json.RawMessage(`[{"number":1,"title":"a","state":"open"},{"number":2,"title":"b","state":"closed"}]`)
-	out := flattenIssues(data)
+	out := flattenIssues(data, "")
 	var rows []map[string]any
 	if err := json.Unmarshal(out, &rows); err != nil {
 		t.Fatalf("flattenIssues output not array: %v", err)

@@ -219,10 +219,10 @@ var milestonesIssuesCmd = &cobra.Command{
 			"milestone": {args[0]},
 			"state":     {"all"},
 		}
-		data, err := listRealIssues(c, params, limitFlag)
+		data, more, err := listRealIssues(c, params, limitFlag)
 		if err != nil {
 			return err
 		}
-		return printData("issues.list", flattenIssues(data))
+		return printData("issues.list", flattenIssues(data, moreNote(more, limitFlag)))
 	},
 }

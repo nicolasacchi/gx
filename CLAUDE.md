@@ -25,7 +25,7 @@ Subcommand help pages only name these flags (`cobrahelp.Compact` in `root.go`, g
 | `--project` | — | Named project from config |
 | `--json` | false | Force JSON output |
 | `--jq` | — | gjson filter path |
-| `--limit` | 50 | Max results. `0` = all, over as many pages as needed (`search`: up to the 1,000 results GitHub returns). When the limit stops `labels list`, `comments list`, `milestones list`, `issues timeline` or `issues linked-prs`, stderr says "there are more"; `search` prints the total |
+| `--limit` | 50 | Max results. `0` = all, over as many pages as needed (`search`: up to the 1,000 results GitHub returns). When the limit stops `issues list`, `milestones issues`, `board list`, `labels list`, `comments list`, `milestones list`, `issues timeline` or `issues linked-prs`, stderr says "there are more"; `search` prints the total |
 | `--verbose` | false | Print requests to stderr |
 | `--quiet` | false | Suppress non-error output |
 | `--yes` / `--confirm` | false | Confirm destructive operations (`bulk close/edit`, `comments delete`, `artifacts delete`) |

@@ -44,7 +44,7 @@ func prMixServer(t *testing.T, pages *[]string) {
 func TestListRealIssuesDropsPRsAndFillsLimit(t *testing.T) {
 	var pages []string
 	prMixServer(t, &pages)
-	data, err := listRealIssues(tc(), map[string][]string{"state": {"open"}}, 5)
+	data, more, err := listRealIssues(tc(), map[string][]string{"state": {"open"}}, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +52,8 @@ func TestListRealIssuesDropsPRsAndFillsLimit(t *testing.T) {
 	if err := json.Unmarshal(data, &rows); err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 5 {
-		t.Fatalf("want 5 real issues, got %d", len(rows))
+	if len(rows) != 5 || !more {
+		t.Fatalf("want 5 real issues and more, got %d, %v", len(rows), more)
 	}
 	for _, r := range rows {
 		if r.Number%3 == 0 {
@@ -88,7 +88,7 @@ func TestFetchFilteredIssuesExcludesPRsAndPages(t *testing.T) {
 func TestFlattenIssuesDropsPullRequests(t *testing.T) {
 	data := json.RawMessage(`[{"number":1,"title":"a","state":"open"},{"number":2,"title":"b","state":"open","pull_request":{"url":"u"}}]`)
 	var rows []map[string]any
-	if err := json.Unmarshal(flattenIssues(data), &rows); err != nil {
+	if err := json.Unmarshal(flattenIssues(data, ""), &rows); err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || rows[0]["number"].(float64) != 1 {

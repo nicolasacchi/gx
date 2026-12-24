@@ -14,11 +14,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var overviewProjectNum int
-
 func init() {
 	rootCmd.AddCommand(overviewCmd)
-	overviewCmd.Flags().IntVar(&overviewProjectNum, "project-number", 0, "Project number (optional)")
 }
 
 var overviewCmd = &cobra.Command{
@@ -35,8 +32,7 @@ A failed sub-request is reported as <name>_error instead of being dropped.
 It does not read the project board (no blocked items, no board status).
 
 Examples:
-  gx overview
-  gx overview --project-number 1`,
+  gx overview`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient()
 		if err != nil {

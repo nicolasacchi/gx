@@ -106,7 +106,7 @@ Examples:
 			fmt.Fprintf(os.Stderr, "note: GitHub's search returns at most %d results; narrow the query for the rest\n", maxSearchResults)
 		}
 
-		return printData("search", dropBodies(flattenIssues(json.RawMessage(mustMarshal(items)))))
+		return printData("search", dropBodies(flattenIssues(json.RawMessage(mustMarshal(items)), "")))
 	},
 }
 
