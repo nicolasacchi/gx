@@ -12,6 +12,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// maxSearchResults is GitHub's own limit on the results of one search.
+const maxSearchResults = 1000
+
 var (
 	searchLabel     []string
 	searchState     string
@@ -24,12 +27,15 @@ func init() {
 	searchCmd.Flags().StringSliceVar(&searchLabel, "label", nil, "Filter by labels")
 	searchCmd.Flags().StringVar(&searchState, "state", "", "Filter by state: open, closed")
 	searchCmd.Flags().StringVar(&searchMilestone, "milestone", "", "Filter by milestone")
+	searchCmd.Flags().BoolVar(&fullFlag, "full", false, "Include the issue bodies in the JSON rows")
 }
 
 var searchCmd = &cobra.Command{
 	Use:   "search [query]",
 	Short: "Search issues",
 	Long: `Search issues by text query and/or filters.
+
+--limit 0 shows all results, up to the 1,000 that GitHub's search returns.
 
 Examples:
   gx search "login error"
@@ -58,25 +64,49 @@ Examples:
 
 		// Use the search API (not repo issues API — supports full text)
 		params := url.Values{
-			"q":        {q},
-			"per_page": {strconv.Itoa(limitFlag)},
-			"sort":     {"updated"},
-			"order":    {"desc"},
+			"q":     {q},
+			"sort":  {"updated"},
+			"order": {"desc"},
 		}
 
-		data, err := c.GetAbsolute(context.Background(), "https://api.github.com/search/issues?"+params.Encode())
-		if err != nil {
-			return err
+		limit := limitFlag
+		if limit <= 0 || limit > maxSearchResults {
+			limit = maxSearchResults
+		}
+		perPage := min(limit, 100)
+		params.Set("per_page", strconv.Itoa(perPage))
+
+		var items []json.RawMessage
+		total := 0
+		for page := 1; ; page++ {
+			params.Set("page", strconv.Itoa(page))
+			data, err := c.GetRoot(context.Background(), "search/issues", params)
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				TotalCount int               `json:"total_count"`
+				Items      []json.RawMessage `json:"items"`
+			}
+			if err := json.Unmarshal(data, &resp); err != nil {
+				return fmt.Errorf("unexpected search response: %w", err)
+			}
+			total = resp.TotalCount
+			items = append(items, resp.Items...)
+			if len(items) >= limit || len(items) >= total || len(resp.Items) < perPage {
+				break
+			}
+		}
+		if len(items) > limit {
+			items = items[:limit]
 		}
 
-		var resp struct {
-			TotalCount int               `json:"total_count"`
-			Items      []json.RawMessage `json:"items"`
+		fmt.Fprintf(os.Stderr, "search: %d total results\n", total)
+		if limitFlag <= 0 && total > maxSearchResults {
+			fmt.Fprintf(os.Stderr, "note: GitHub's search returns at most %d results; narrow the query for the rest\n", maxSearchResults)
 		}
-		_ = json.Unmarshal(data, &resp)
-		fmt.Fprintf(os.Stderr, "search: %d total results\n", resp.TotalCount)
 
-		return printData("search", flattenIssues(json.RawMessage(mustMarshal(resp.Items))))
+		return printData("search", dropBodies(flattenIssues(json.RawMessage(mustMarshal(items)))))
 	},
 }
 

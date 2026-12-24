@@ -67,3 +67,13 @@ func TestTruncate(t *testing.T) {
 		t.Errorf("long: got %q", got)
 	}
 }
+
+// A path holds list indexes as numbers; the error must keep its type.
+func TestGraphQLErrorPathWithIndex(t *testing.T) {
+	graphqlServer(t, 200, `{"data":null,"errors":[{"type":"NOT_FOUND","path":["organization","items","nodes",0],"message":"Gone"}]}`)
+	_, err := New("t", "o", "r", false).GraphQL(context.Background(), "{x}", nil)
+	ae, ok := err.(*APIError)
+	if !ok || ae.ExitCode() != 4 || ae.Message != "Gone (at organization.items.nodes.0)" {
+		t.Fatalf("want a not-found error with its path, got %T %v", err, err)
+	}
+}

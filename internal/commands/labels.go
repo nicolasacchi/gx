@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"strconv"
 
 	"github.com/spf13/cobra"
 )
@@ -42,15 +41,11 @@ var labelsListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		params := url.Values{"per_page": {strconv.Itoa(limitFlag)}}
-		data, err := c.Get(context.Background(), "labels", params)
+		labels, more, err := listPages(c, "labels", nil, limitFlag)
 		if err != nil {
 			return err
 		}
-
-		var labels []json.RawMessage
-		_ = json.Unmarshal(data, &labels)
-		fmt.Fprintf(os.Stderr, "labels: %d\n", len(labels))
+		fmt.Fprintf(os.Stderr, "labels: %d%s\n", len(labels), moreNote(more, limitFlag))
 
 		var rows []map[string]any
 		for _, raw := range labels {

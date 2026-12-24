@@ -157,12 +157,17 @@ func runGx(t *testing.T, args ...string) (string, error) {
 	old := os.Stdout
 	rp, wp, _ := os.Pipe()
 	os.Stdout = wp
+	// Read while the command runs: output larger than the pipe would block it.
+	read := make(chan string)
+	go func() {
+		out, _ := io.ReadAll(rp)
+		read <- string(out)
+	}()
 	rootCmd.SetArgs(args)
 	err := rootCmd.Execute()
 	wp.Close()
 	os.Stdout = old
-	out, _ := io.ReadAll(rp)
-	return string(out), err
+	return <-read, err
 }
 
 // resetFlags zeroes the package-level flag vars that persist across cobra runs,
@@ -185,6 +190,8 @@ func resetFlags() {
 	jsonFlag, verboseFlag, quietFlag = false, false, false
 	yesFlag, dryRunFlag = false, false
 	limitFlag = 50
+	fullFlag = false
+	searchLabel, searchState, searchMilestone = nil, "", ""
 	commentBody, commentBodyFile = "", ""
 	attachFiles, uploadLocalImages = nil, false
 	artifactType, artifactName, artifactBody, artifactBodyFile = "", "", "", ""

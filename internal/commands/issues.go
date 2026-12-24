@@ -42,6 +42,9 @@ var (
 	createPriority   string
 	createPoints     float64
 	createIteration  string
+
+	// fullFlag is --full of 'issues list' and 'search'.
+	fullFlag bool
 )
 
 func init() {
@@ -67,6 +70,7 @@ func init() {
 	issuesListCmd.Flags().StringSliceVar(&issueLabel, "label", nil, "Filter by labels")
 	issuesListCmd.Flags().StringVar(&issueMilestone, "milestone", "", "Filter by milestone title or number, \"none\" or \"*\" (any)")
 	issuesListCmd.Flags().StringVar(&issueAssignee, "assignee", "", "Filter by assignee")
+	issuesListCmd.Flags().BoolVar(&fullFlag, "full", false, "Include the issue bodies in the JSON rows")
 
 	issuesCreateCmd.Flags().StringVar(&issueTitle, "title", "", "Issue title (required)")
 	issuesCreateCmd.Flags().StringVar(&issueBody, "body", "", "Issue body")
@@ -149,7 +153,7 @@ var issuesListCmd = &cobra.Command{
 			return err
 		}
 
-		return printData("issues.list", flattenIssues(data))
+		return printData("issues.list", dropBodies(flattenIssues(data)))
 	},
 }
 
@@ -749,9 +753,11 @@ var issuesTimelineCmd = &cobra.Command{
 	Long: `Display timeline events: labels, assignments, status changes, PR links,
 sub-issue events, milestones, renames.
 
+Oldest first; --limit stops the list (with a note on stderr), --limit 0 shows all.
+
 Examples:
   gx issues timeline 123
-  gx issues timeline 123 --limit 20`,
+  gx issues timeline 123 --limit 0`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient()
@@ -763,10 +769,10 @@ Examples:
 			return err
 		}
 
-		query := fmt.Sprintf(`{
+		const queryFormat = `{
 			repository(owner: %q, name: %q) {
 				issue(number: %d) {
-					timelineItems(first: %d, itemTypes: [
+					timelineItems(first: %d%s, itemTypes: [
 						LABELED_EVENT, UNLABELED_EVENT,
 						ASSIGNED_EVENT, UNASSIGNED_EVENT,
 						CLOSED_EVENT, REOPENED_EVENT,
@@ -777,6 +783,7 @@ Examples:
 						PARENT_ISSUE_ADDED_EVENT, PARENT_ISSUE_REMOVED_EVENT,
 						BLOCKED_BY_ADDED_EVENT, BLOCKING_ADDED_EVENT
 					]) {
+						pageInfo { hasNextPage endCursor }
 						nodes {
 							__typename
 							... on LabeledEvent { label { name } actor { login } createdAt }
@@ -800,26 +807,43 @@ Examples:
 					}
 				}
 			}
-		}`, c.Owner(), c.Repo(), num, limitFlag)
+		}`
 
-		data, err := c.GraphQL(context.Background(), query, nil)
-		if err != nil {
-			return err
+		var nodes []json.RawMessage
+		var more bool
+		for cursor := ""; ; {
+			first := 100
+			if limitFlag > 0 {
+				first = min(first, limitFlag-len(nodes))
+			}
+			data, err := c.GraphQL(context.Background(), fmt.Sprintf(queryFormat, c.Owner(), c.Repo(), num, first, afterArg(cursor)), nil)
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Repository struct {
+					Issue struct {
+						TimelineItems struct {
+							PageInfo pageInfo          `json:"pageInfo"`
+							Nodes    []json.RawMessage `json:"nodes"`
+						} `json:"timelineItems"`
+					} `json:"issue"`
+				} `json:"repository"`
+			}
+			if err := json.Unmarshal(data, &resp); err != nil {
+				return fmt.Errorf("unexpected timeline response: %w", err)
+			}
+			items := resp.Repository.Issue.TimelineItems
+			nodes = append(nodes, items.Nodes...)
+			more = items.PageInfo.HasNextPage && items.PageInfo.EndCursor != cursor
+			if !more || (limitFlag > 0 && len(nodes) >= limitFlag) {
+				break
+			}
+			cursor = items.PageInfo.EndCursor
 		}
-
-		var resp struct {
-			Repository struct {
-				Issue struct {
-					TimelineItems struct {
-						Nodes []json.RawMessage `json:"nodes"`
-					} `json:"timelineItems"`
-				} `json:"issue"`
-			} `json:"repository"`
-		}
-		_ = json.Unmarshal(data, &resp)
 
 		var rows []map[string]any
-		for _, raw := range resp.Repository.Issue.TimelineItems.Nodes {
+		for _, raw := range nodes {
 			var event struct {
 				TypeName       string                  `json:"__typename"`
 				Actor          *struct{ Login string } `json:"actor"`
@@ -869,7 +893,7 @@ Examples:
 		if rows == nil {
 			rows = []map[string]any{}
 		}
-		fmt.Fprintf(os.Stderr, "timeline: %d events\n", len(rows))
+		fmt.Fprintf(os.Stderr, "timeline: %d events%s\n", len(rows), moreNote(more, limitFlag))
 		out, _ := json.Marshal(rows)
 		return printData("", out)
 	},
@@ -889,13 +913,15 @@ var issuesLinkedPRsCmd = &cobra.Command{
 			return err
 		}
 
-		query := fmt.Sprintf(`{
+		const queryFormat = `{
 			repository(owner: %q, name: %q) {
 				issue(number: %d) {
-					closedByPullRequestsReferences(first: 20) {
+					closedByPullRequestsReferences(first: 100%s) {
+						pageInfo { hasNextPage endCursor }
 						nodes { number title state url merged }
 					}
-					timelineItems(first: 50, itemTypes: [CROSS_REFERENCED_EVENT]) {
+					timelineItems(first: 100%s, itemTypes: [CROSS_REFERENCED_EVENT]) {
+						pageInfo { hasNextPage endCursor }
 						nodes {
 							... on CrossReferencedEvent {
 								source {
@@ -906,86 +932,94 @@ var issuesLinkedPRsCmd = &cobra.Command{
 					}
 				}
 			}
-		}`, c.Owner(), c.Repo(), num)
+		}`
 
-		data, err := c.GraphQL(context.Background(), query, nil)
-		if err != nil {
-			return err
+		type pullRequest struct {
+			Number int    `json:"number"`
+			Title  string `json:"title"`
+			State  string `json:"state"`
+			URL    string `json:"url"`
+			Merged bool   `json:"merged"`
 		}
-
-		var resp struct {
-			Repository struct {
-				Issue struct {
-					ClosedByPRs struct {
-						Nodes []struct {
-							Number int    `json:"number"`
-							Title  string `json:"title"`
-							State  string `json:"state"`
-							URL    string `json:"url"`
-							Merged bool   `json:"merged"`
-						} `json:"nodes"`
-					} `json:"closedByPullRequestsReferences"`
-					TimelineItems struct {
-						Nodes []struct {
-							Source *struct {
-								Number int    `json:"number"`
-								Title  string `json:"title"`
-								State  string `json:"state"`
-								URL    string `json:"url"`
-								Merged bool   `json:"merged"`
-							} `json:"source"`
-						} `json:"nodes"`
-					} `json:"timelineItems"`
-				} `json:"issue"`
-			} `json:"repository"`
+		// One query reads both connections, each with its own cursor. A cursor
+		// at the end of its connection gives no more nodes.
+		var closing, referencing []pullRequest
+		var closingAfter, referencingAfter string
+		for {
+			data, err := c.GraphQL(context.Background(), fmt.Sprintf(queryFormat, c.Owner(), c.Repo(), num, afterArg(closingAfter), afterArg(referencingAfter)), nil)
+			if err != nil {
+				return err
+			}
+			var resp struct {
+				Repository struct {
+					Issue struct {
+						ClosedByPRs struct {
+							PageInfo pageInfo      `json:"pageInfo"`
+							Nodes    []pullRequest `json:"nodes"`
+						} `json:"closedByPullRequestsReferences"`
+						TimelineItems struct {
+							PageInfo pageInfo `json:"pageInfo"`
+							Nodes    []struct {
+								Source *pullRequest `json:"source"`
+							} `json:"nodes"`
+						} `json:"timelineItems"`
+					} `json:"issue"`
+				} `json:"repository"`
+			}
+			if err := json.Unmarshal(data, &resp); err != nil {
+				return fmt.Errorf("unexpected linked pull requests response: %w", err)
+			}
+			issue := resp.Repository.Issue
+			closing = append(closing, issue.ClosedByPRs.Nodes...)
+			for _, item := range issue.TimelineItems.Nodes {
+				if item.Source != nil {
+					referencing = append(referencing, *item.Source)
+				}
+			}
+			next := false
+			for _, p := range []struct {
+				info   pageInfo
+				cursor *string
+			}{{issue.ClosedByPRs.PageInfo, &closingAfter}, {issue.TimelineItems.PageInfo, &referencingAfter}} {
+				if p.info.EndCursor != "" && p.info.EndCursor != *p.cursor {
+					*p.cursor = p.info.EndCursor
+					next = next || p.info.HasNextPage
+				}
+			}
+			if !next {
+				break
+			}
 		}
-		_ = json.Unmarshal(data, &resp)
 
 		seen := map[int]bool{}
-		var rows []map[string]any
-
-		// Closing PRs first
-		for _, pr := range resp.Repository.Issue.ClosedByPRs.Nodes {
-			if pr.Number == 0 || seen[pr.Number] {
-				continue
+		rows := []map[string]any{}
+		add := func(relation string, prs []pullRequest) {
+			for _, pr := range prs {
+				if pr.Number == 0 || seen[pr.Number] {
+					continue
+				}
+				seen[pr.Number] = true
+				state := strings.ToLower(pr.State)
+				if pr.Merged {
+					state = "merged"
+				}
+				rows = append(rows, map[string]any{
+					"number":   pr.Number,
+					"title":    pr.Title,
+					"state":    state,
+					"url":      pr.URL,
+					"relation": relation,
+				})
 			}
-			seen[pr.Number] = true
-			state := strings.ToLower(pr.State)
-			if pr.Merged {
-				state = "merged"
-			}
-			rows = append(rows, map[string]any{
-				"number":   pr.Number,
-				"title":    pr.Title,
-				"state":    state,
-				"url":      pr.URL,
-				"relation": "closes",
-			})
 		}
+		add("closes", closing) // closing PRs first
+		add("references", referencing)
 
-		// Cross-referenced PRs
-		for _, item := range resp.Repository.Issue.TimelineItems.Nodes {
-			if item.Source == nil || item.Source.Number == 0 || seen[item.Source.Number] {
-				continue
-			}
-			seen[item.Source.Number] = true
-			state := strings.ToLower(item.Source.State)
-			if item.Source.Merged {
-				state = "merged"
-			}
-			rows = append(rows, map[string]any{
-				"number":   item.Source.Number,
-				"title":    item.Source.Title,
-				"state":    state,
-				"url":      item.Source.URL,
-				"relation": "references",
-			})
+		more := limitFlag > 0 && len(rows) > limitFlag
+		if more {
+			rows = rows[:limitFlag]
 		}
-
-		if rows == nil {
-			rows = []map[string]any{}
-		}
-		fmt.Fprintf(os.Stderr, "linked PRs: %d\n", len(rows))
+		fmt.Fprintf(os.Stderr, "linked PRs: %d%s\n", len(rows), moreNote(more, limitFlag))
 		out, _ := json.Marshal(rows)
 		return printData("", out)
 	},

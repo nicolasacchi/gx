@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"strconv"
 
 	"github.com/spf13/cobra"
 )
@@ -53,18 +52,14 @@ var milestonesListCmd = &cobra.Command{
 		}
 		params := url.Values{
 			"state":     {"all"},
-			"per_page":  {strconv.Itoa(limitFlag)},
 			"sort":      {"due_on"},
 			"direction": {"asc"},
 		}
-		data, err := c.Get(context.Background(), "milestones", params)
+		milestones, more, err := listPages(c, "milestones", params, limitFlag)
 		if err != nil {
 			return err
 		}
-
-		var milestones []json.RawMessage
-		_ = json.Unmarshal(data, &milestones)
-		fmt.Fprintf(os.Stderr, "milestones: %d\n", len(milestones))
+		fmt.Fprintf(os.Stderr, "milestones: %d%s\n", len(milestones), moreNote(more, limitFlag))
 
 		var rows []map[string]any
 		for _, raw := range milestones {

@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
-	"strconv"
 
 	"github.com/spf13/cobra"
 )
@@ -44,15 +42,15 @@ var commentsListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		params := url.Values{"per_page": {strconv.Itoa(limitFlag)}}
-		data, err := c.Get(context.Background(), "issues/"+args[0]+"/comments", params)
+		comments, more, err := listPages(c, "issues/"+args[0]+"/comments", nil, limitFlag)
 		if err != nil {
 			return err
 		}
-
-		var comments []json.RawMessage
-		_ = json.Unmarshal(data, &comments)
-		fmt.Fprintf(os.Stderr, "comments: %d\n", len(comments))
+		note := moreNote(more, limitFlag)
+		if more {
+			note += "; oldest first, so the newest are missing"
+		}
+		fmt.Fprintf(os.Stderr, "comments: %d%s\n", len(comments), note)
 
 		var rows []map[string]any
 		for _, raw := range comments {

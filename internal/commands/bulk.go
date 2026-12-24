@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -91,24 +92,25 @@ Examples:
 			return err
 		}
 		var success, fail int
+		var lastErr error
 		for _, num := range issues {
 			ok := true
 			for _, l := range bulkAddLabels {
 				if _, e := c.Post(context.Background(), fmt.Sprintf("issues/%d/labels", num), map[string]any{"labels": []string{l}}); e != nil {
 					fmt.Fprintf(os.Stderr, "  failed: #%d add %q — %s\n", num, l, e)
-					ok = false
+					ok, lastErr = false, e
 				}
 			}
 			for _, l := range bulkRemLabels {
-				if e := c.Delete(context.Background(), fmt.Sprintf("issues/%d/labels/%s", num, url.PathEscape(l))); e != nil {
+				if e := c.Delete(context.Background(), fmt.Sprintf("issues/%d/labels/%s", num, url.PathEscape(l))); e != nil && !labelAlreadyAbsent(e) {
 					fmt.Fprintf(os.Stderr, "  failed: #%d remove %q — %s\n", num, l, e)
-					ok = false
+					ok, lastErr = false, e
 				}
 			}
 			if bulkSetMilestone != "" {
 				if _, e := c.Patch(context.Background(), fmt.Sprintf("issues/%d", num), map[string]any{"milestone": milestoneNum}); e != nil {
 					fmt.Fprintf(os.Stderr, "  failed: #%d set-milestone — %s\n", num, e)
-					ok = false
+					ok, lastErr = false, e
 				}
 			}
 			if ok {
@@ -118,7 +120,7 @@ Examples:
 			}
 		}
 		fmt.Fprintf(os.Stderr, "done: %d updated, %d failed\n", success, fail)
-		return nil
+		return bulkError(fail, len(issues), lastErr)
 	},
 }
 
@@ -165,18 +167,36 @@ Examples:
 		}
 
 		var success, fail int
+		var lastErr error
 		for _, num := range issues {
 			_, err := c.Patch(context.Background(), fmt.Sprintf("issues/%d", num), body)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "  failed: #%d — %s\n", num, err)
 				fail++
+				lastErr = err
 			} else {
 				success++
 			}
 		}
 		fmt.Fprintf(os.Stderr, "done: %d closed, %d failed\n", success, fail)
-		return nil
+		return bulkError(fail, len(issues), lastErr)
 	},
+}
+
+// bulkError is the result of a bulk write: nil when every issue succeeded. It
+// wraps the last error, which decides the exit code (403 → 2, 429 → 5, ...).
+func bulkError(fail, total int, lastErr error) error {
+	if fail == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d of %d issues failed: %w", fail, total, lastErr)
+}
+
+// labelAlreadyAbsent recognises GitHub's answer when the label to remove is not
+// on the issue: there is nothing to do, so it is not a failure.
+func labelAlreadyAbsent(err error) bool {
+	var apiErr *client.APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == 404 && strings.Contains(apiErr.Message, "Label does not exist")
 }
 
 // nonBlankLabels trims each --label value and drops blank/whitespace-only

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -146,7 +147,7 @@ var iterationsListCmd = &cobra.Command{
 
 var iterationsCurrentCmd = &cobra.Command{
 	Use:   "current",
-	Short: "Show the current active iteration",
+	Short: "Show the iteration that today's date falls in (null when there is none)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient()
 		if err != nil {
@@ -162,6 +163,12 @@ var iterationsCurrentCmd = &cobra.Command{
 								name
 								configuration {
 									iterations {
+										id
+										title
+										startDate
+										duration
+									}
+									completedIterations {
 										id
 										title
 										startDate
@@ -194,20 +201,20 @@ var iterationsCurrentCmd = &cobra.Command{
 		for _, raw := range resp.Organization.ProjectV2.Fields.Nodes {
 			var field struct {
 				Configuration *struct {
-					Iterations []struct {
-						ID        string `json:"id"`
-						Title     string `json:"title"`
-						StartDate string `json:"startDate"`
-						Duration  int    `json:"duration"`
-					} `json:"iterations"`
+					Iterations          []iteration `json:"iterations"`
+					CompletedIterations []iteration `json:"completedIterations"`
 				} `json:"configuration"`
 			}
 			_ = json.Unmarshal(raw, &field)
-			if field.Configuration == nil || len(field.Configuration.Iterations) == 0 {
+			if field.Configuration == nil {
 				continue
 			}
-			// First active iteration is current
-			it := field.Configuration.Iterations[0]
+			// GitHub's "completed" may start before the last day ends in local
+			// time, so both lists are searched.
+			it := iterationOn(time.Now(), append(field.Configuration.Iterations, field.Configuration.CompletedIterations...))
+			if it == nil {
+				continue
+			}
 			out, _ := json.Marshal(map[string]any{
 				"id":         it.ID,
 				"title":      it.Title,
@@ -220,4 +227,27 @@ var iterationsCurrentCmd = &cobra.Command{
 		fmt.Fprintln(os.Stderr, "no active iteration found")
 		return printData("", json.RawMessage("null"))
 	},
+}
+
+type iteration struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	StartDate string `json:"startDate"`
+	Duration  int    `json:"duration"`
+}
+
+// iterationOn returns the iteration that contains the calendar date of now, or
+// nil. The list also holds iterations that have not started.
+func iterationOn(now time.Time, iterations []iteration) *iteration {
+	today := now.Format(time.DateOnly)
+	for i, it := range iterations {
+		start, err := time.Parse(time.DateOnly, it.StartDate)
+		if err != nil {
+			continue
+		}
+		if it.StartDate <= today && today < start.AddDate(0, 0, it.Duration).Format(time.DateOnly) {
+			return &iterations[i]
+		}
+	}
+	return nil
 }
