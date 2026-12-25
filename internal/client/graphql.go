@@ -68,6 +68,17 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 	return result.Data, nil
 }
 
+// String renders s as a GraphQL string literal. JSON's escapes are a subset of
+// GraphQL's; Go's %q is not, it writes \a, \v, \x00 and \U000e0067, which GraphQL
+// rejects. Use it for text that people write; ids can stay with %q.
+func String(s string) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // a string always encodes
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
 // isMutation reports whether a GraphQL document's operation is a mutation,
 // ignoring leading whitespace and # comments.
 func isMutation(doc string) bool {

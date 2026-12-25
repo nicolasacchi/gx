@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -146,10 +147,10 @@ Example:
 			return err
 		}
 		query := fmt.Sprintf(`mutation {
-			addProjectV2DraftIssue(input: {projectId: %q, title: %q, body: %q}) {
+			addProjectV2DraftIssue(input: {projectId: %q, title: %s, body: %s}) {
 				projectItem { id }
 			}
-		}`, projectID, itemsDraftTitle, itemsDraftBody)
+		}`, projectID, client.String(itemsDraftTitle), client.String(itemsDraftBody))
 		data, err := c.GraphQL(context.Background(), query, nil)
 		if err != nil {
 			return err
@@ -184,7 +185,11 @@ Example:
 		if err != nil {
 			return err
 		}
-		repoQuery := fmt.Sprintf(`{ repository(owner: %q, name: %q) { id } }`, c.Owner(), c.Repo())
+		// The mutation takes no project, so --project-number is checked here.
+		repoQuery := fmt.Sprintf(`{
+			repository(owner: %q, name: %q) { id }
+			node(id: %s) { ... on ProjectV2Item { project { number } } }
+		}`, c.Owner(), c.Repo(), client.String(args[0]))
 		repoData, err := c.GraphQL(context.Background(), repoQuery, nil)
 		if err != nil {
 			return err
@@ -193,9 +198,20 @@ Example:
 			Repository struct {
 				ID string `json:"id"`
 			} `json:"repository"`
+			Node struct {
+				Project struct {
+					Number int `json:"number"`
+				} `json:"project"`
+			} `json:"node"`
 		}
 		if json.Unmarshal(repoData, &rr) != nil || rr.Repository.ID == "" {
 			return fmt.Errorf("repository %s/%s not found", c.Owner(), c.Repo())
+		}
+		if n := rr.Node.Project.Number; n != itemsProjectNum {
+			if n == 0 {
+				return invalidInput("%s is not the id of a project item", args[0])
+			}
+			return invalidInput("item %s is in project %d, not %d", args[0], n, itemsProjectNum)
 		}
 		mutation := fmt.Sprintf(`mutation {
 			convertProjectV2DraftIssueItemToIssue(input: {itemId: %q, repositoryId: %q}) {
@@ -260,6 +276,7 @@ Example:
 									... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }
 									... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { name } } }
 									... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }
+									... on ProjectV2ItemFieldMultiSelectValue { value field { ... on ProjectV2FieldCommon { name } } }
 									... on ProjectV2ItemFieldIterationValue { title field { ... on ProjectV2FieldCommon { name } } }
 								}
 							}
@@ -289,6 +306,7 @@ Example:
 								Date   *string  `json:"date"`
 								Name   *string  `json:"name"`
 								Title  *string  `json:"title"`
+								Value  *string  `json:"value"` // multi-select: names, comma-separated
 							} `json:"nodes"`
 						} `json:"fieldValues"`
 					} `json:"nodes"`
@@ -320,6 +338,8 @@ Example:
 					out[fv.Field.Name] = *fv.Name
 				case fv.Title != nil:
 					out[fv.Field.Name] = *fv.Title
+				case fv.Value != nil:
+					out[fv.Field.Name] = *fv.Value
 				}
 			}
 		}
@@ -351,6 +371,10 @@ Examples:
 
 		issueNum, err := parseNumber(args[0])
 		if err != nil {
+			return err
+		}
+
+		if err := refuseEmptyFlags(cmd, "status", "priority", "iteration"); err != nil {
 			return err
 		}
 
@@ -395,7 +419,7 @@ Examples:
 			}
 			updated++
 		}
-		if itemsPoints > 0 {
+		if cmd.Flags().Changed("points") {
 			if err := setNumberField(c, projectID, itemID, fields, "Story Points", itemsPoints); err != nil {
 				return fmt.Errorf("set points: %w", err)
 			}
@@ -527,6 +551,7 @@ func getProjectFields(c *client.Client, projectNum int) ([]projectField, error) 
 					nodes {
 						... on ProjectV2Field { id name dataType }
 						... on ProjectV2SingleSelectField { id name dataType options { id name } }
+						... on ProjectV2MultiSelectField { id name dataType options: multiSelectOptions { id name } }
 						... on ProjectV2IterationField { id name dataType configuration { iterations { id title } } }
 					}
 				}
@@ -632,6 +657,8 @@ func setCustomField(c *client.Client, projectID, itemID string, fields []project
 	switch f.DataType {
 	case "SINGLE_SELECT":
 		return setFieldValue(c, projectID, itemID, fields, name, value)
+	case "MULTI_SELECT":
+		return setMultiSelectField(c, projectID, itemID, *f, value)
 	case "NUMBER":
 		num, err := strconv.ParseFloat(value, 64)
 		if err != nil {
@@ -646,7 +673,8 @@ func setCustomField(c *client.Client, projectID, itemID string, fields []project
 		}
 		return setDateField(c, projectID, itemID, fields, name, value)
 	case "ITERATION":
-		return setIterationField(c, projectID, itemID, fields, value)
+		// Only this field: another one may have an iteration with the same title.
+		return setIterationField(c, projectID, itemID, []projectField{*f}, value)
 	default:
 		return fmt.Errorf("field %q has unsupported type %q", name, f.DataType)
 	}
@@ -698,14 +726,22 @@ func addProjectItem(c *client.Client, projectID, issueID string) (string, error)
 type boardFields struct {
 	Status    string
 	Priority  string
-	Points    float64
+	Points    *float64 // nil = not given
 	Iteration string
 	Fields    []string
 	Values    []string
 }
 
+// changedFloat returns v when the flag was given, nil otherwise: 0 is a value.
+func changedFloat(cmd *cobra.Command, name string, v float64) *float64 {
+	if !cmd.Flags().Changed(name) {
+		return nil
+	}
+	return &v
+}
+
 func (b boardFields) any() bool {
-	return b.Status != "" || b.Priority != "" || b.Points > 0 || b.Iteration != "" || len(b.Fields) > 0
+	return b.Status != "" || b.Priority != "" || b.Points != nil || b.Iteration != "" || len(b.Fields) > 0
 }
 
 // addToBoardAndSet adds a freshly-created issue to a project board and applies
@@ -743,8 +779,8 @@ func addToBoardAndSet(c *client.Client, projectNum, issueNum int, bf boardFields
 			return fmt.Errorf("set priority: %w", err)
 		}
 	}
-	if bf.Points > 0 {
-		if err := setNumberField(c, projectID, itemID, fields, "Story Points", bf.Points); err != nil {
+	if bf.Points != nil {
+		if err := setNumberField(c, projectID, itemID, fields, "Story Points", *bf.Points); err != nil {
 			return fmt.Errorf("set points: %w", err)
 		}
 	}
@@ -824,17 +860,48 @@ func setFieldValue(c *client.Client, projectID, itemID string, fields []projectF
 	return err
 }
 
+// setMultiSelectField replaces the options of a multi-select field. value is
+// one option name or several separated by commas; a name that contains a comma
+// is recognised when it is the whole value.
+func setMultiSelectField(c *client.Client, projectID, itemID string, f projectField, value string) error {
+	field := []projectField{f}
+	names := strings.Split(value, ",")
+	if _, id := resolveOptionID(field, f.Name, value); id != "" {
+		names = []string{value}
+	}
+	ids := make([]string, 0, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		_, id := resolveOptionID(field, f.Name, name)
+		if id == "" {
+			return fmt.Errorf("field %q option %q not found", f.Name, name)
+		}
+		ids = append(ids, strconv.Quote(id))
+	}
+	query := fmt.Sprintf(`mutation {
+		updateProjectV2ItemFieldValue(input: {
+			projectId: %q, itemId: %q, fieldId: %q,
+			value: {multiSelectOptionIds: [%s]}
+		}) { projectV2Item { id } }
+	}`, projectID, itemID, f.ID, strings.Join(ids, ", "))
+	_, err := c.GraphQL(context.Background(), query, nil)
+	return err
+}
+
 func setNumberField(c *client.Client, projectID, itemID string, fields []projectField, fieldName string, value float64) error {
 	fieldID := resolveFieldID(fields, fieldName)
 	if fieldID == "" {
 		return fmt.Errorf("field %q not found", fieldName)
 	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return fmt.Errorf("field %q expects a finite number", fieldName)
+	}
 	query := fmt.Sprintf(`mutation {
 		updateProjectV2ItemFieldValue(input: {
 			projectId: %q, itemId: %q, fieldId: %q,
-			value: {number: %f}
+			value: {number: %s}
 		}) { projectV2Item { id } }
-	}`, projectID, itemID, fieldID, value)
+	}`, projectID, itemID, fieldID, strconv.FormatFloat(value, 'f', -1, 64))
 	_, err := c.GraphQL(context.Background(), query, nil)
 	return err
 }
@@ -847,9 +914,9 @@ func setTextField(c *client.Client, projectID, itemID string, fields []projectFi
 	query := fmt.Sprintf(`mutation {
 		updateProjectV2ItemFieldValue(input: {
 			projectId: %q, itemId: %q, fieldId: %q,
-			value: {text: %q}
+			value: {text: %s}
 		}) { projectV2Item { id } }
-	}`, projectID, itemID, fieldID, value)
+	}`, projectID, itemID, fieldID, client.String(value))
 	_, err := c.GraphQL(context.Background(), query, nil)
 	return err
 }

@@ -59,6 +59,12 @@ replaces the set), `--add-assignee`/`--remove-assignee`, `--milestone`/`--remove
 JSON (so `--jq` works) and warns when a requested assignee was silently dropped by GitHub.
 `create --project-number N` additionally adds the new issue to a board and applies
 `--status`/`--priority`/`--points`/`--iteration` + repeatable `--field`/`--value` in one call.
+Those board flags without `--project-number`, an empty `--type`/`--milestone`/`--label`/`--assignee` or
+`--status`/`--priority`/`--iteration` and a `--points` that is not a finite number exit 3 before the issue is created.
+`edit` refuses (exit 3) an empty value and a call with nothing to change, instead of reporting an update that
+was not made: it cannot blank a body or a title. `close --reason` takes `completed`, `not_planned` (or
+`"not planned"`) and `duplicate`. A write on an issue that was **transferred** gets a 301 from GitHub: gx does
+not follow it (Go would repeat it as a GET), it exits 3 with the new address and changes nothing.
 Other board fields are set with `items set` — together they let you fill every writable field
 on a task from the CLI. (`gx issues assign` is **deprecated** → use `edit --add-assignee`.)
 
@@ -68,7 +74,7 @@ gx sub-issues list 123
 gx sub-issues add 123 456                           # link existing
 gx sub-issues add 123 --title "New task" --label "type:sub-task"  # create + link
 gx sub-issues remove 123 456
-gx sub-issues reorder 123 456 --after 789
+gx sub-issues reorder 123 456 --after 789           # or --before 789; exactly one of the two
 ```
 
 ### milestones (REST — epic equivalent)
@@ -95,11 +101,12 @@ gx items set 123 --project-number 1 --priority "High" --points 5
 gx items set 123 --project-number 1 --iteration "Sprint 1"
 gx items set 123 --project-number 1 --field "Component" --value "API" --field "External Key" --value "ABC-1"  # repeatable pairs
 gx items set 123 --project-number 1 --field "Target date" --value "2026-06-01"  # DATE fields supported
+gx items set 123 --project-number 1 --field "Areas" --value "Web, App"           # MULTI_SELECT: replaces the options, comma-separated
 gx items set 123 --project-number 1 --status "Ready" --add-if-missing            # add to board if not an item yet
 gx items clear 123 --project-number 1 --field "Story Points"
 ```
 
-`items set` dispatches `--field/--value` by the field's declared type (single-select / number / text / date / iteration), so a bad single-select option reports `option "X" not found` rather than an opaque GraphQL error. `--field`/`--value` are repeatable and must be given the same number of times.
+`items set` dispatches `--field/--value` by the field's declared type (single-select / multi-select / number / text / date / iteration), so a bad single-select option reports `option "X" not found` rather than an opaque GraphQL error. `--field`/`--value` are repeatable and must be given the same number of times.
 
 ### board (GraphQL)
 ```bash

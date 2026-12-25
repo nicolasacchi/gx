@@ -41,13 +41,28 @@ type Client struct {
 // New creates a GitHub API client.
 func New(token, owner, repo string, verbose bool) *Client {
 	return &Client{
-		http:       &http.Client{Timeout: timeout},
-		uploadHTTP: &http.Client{Timeout: uploadTimeout},
+		http:       &http.Client{Timeout: timeout, CheckRedirect: keepMethod},
+		uploadHTTP: &http.Client{Timeout: uploadTimeout, CheckRedirect: keepMethod},
 		token:      token,
 		owner:      owner,
 		repo:       repo,
 		verbose:    verbose,
 	}
+}
+
+// keepMethod stops at a redirect that would turn a write into a GET, as
+// net/http does on a 301, 302 or 303. GitHub answers 301 for an issue that was
+// transferred: following it would read the issue in its new repository, get a
+// 200 and report a change that was never made. A 307 or 308 (renamed
+// repository) keeps the method and the body and is followed.
+func keepMethod(req *http.Request, via []*http.Request) error {
+	if req.Method != via[0].Method {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 // DryRun reports whether the client refuses state-changing requests.
@@ -74,7 +89,7 @@ func (c *Client) setHeaders(req *http.Request, r request) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
-	if req.Method == http.MethodPost || req.Method == http.MethodPatch || req.Method == http.MethodDelete {
+	if r.body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 }
@@ -204,6 +219,14 @@ func (c *Client) do(ctx context.Context, r request) (json.RawMessage, error) {
 			fmt.Fprintf(os.Stderr, "← %d (%d bytes)\n", resp.StatusCode, len(respBody))
 		}
 
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return nil, &APIError{
+				StatusCode: resp.StatusCode,
+				Kind:       "validation",
+				Message: fmt.Sprintf("this request changed nothing: the resource has moved to %s (a transferred issue has a new repository and number)",
+					resp.Header.Get("Location")),
+			}
+		}
 		if resp.StatusCode >= 400 {
 			apiErr := &APIError{StatusCode: resp.StatusCode, AfterUnclear: unclear}
 			_ = json.Unmarshal(respBody, apiErr) // best effort: a non-JSON body is kept as the message below

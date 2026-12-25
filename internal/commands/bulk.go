@@ -35,7 +35,7 @@ func init() {
 
 	bulkCloseCmd.Flags().StringSliceVar(&bulkLabel, "label", nil, "Filter by labels")
 	bulkCloseCmd.Flags().StringVar(&bulkMilestone, "milestone", "", "Filter by milestone")
-	bulkCloseCmd.Flags().StringVar(&bulkReason, "reason", "", "Close reason: completed, not_planned")
+	bulkCloseCmd.Flags().StringVar(&bulkReason, "reason", "", "Close reason: completed, not_planned, duplicate")
 }
 
 var bulkCmd = &cobra.Command{
@@ -55,6 +55,9 @@ Examples:
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient()
 		if err != nil {
+			return err
+		}
+		if err := refuseEmptyFlags(cmd, "add-label", "remove-label", "set-milestone"); err != nil {
 			return err
 		}
 		if len(bulkAddLabels) == 0 && len(bulkRemLabels) == 0 && bulkSetMilestone == "" {
@@ -137,6 +140,10 @@ Examples:
 		if err != nil {
 			return err
 		}
+		reason, err := closeReason(bulkReason)
+		if err != nil {
+			return err
+		}
 		// Refuse an unscoped bulk close: with no filter, fetchFilteredIssues
 		// resolves to the first 100 open issues, so a stray `gx bulk close`
 		// would silently close up to 100 live tickets.
@@ -162,8 +169,8 @@ Examples:
 			return err
 		}
 		body := map[string]any{"state": "closed"}
-		if bulkReason != "" {
-			body["state_reason"] = bulkReason
+		if reason != "" {
+			body["state_reason"] = reason
 		}
 
 		var success, fail int

@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	subIssueTitle string
-	subIssueLabel []string
-	subIssueAfter int
+	subIssueTitle  string
+	subIssueLabel  []string
+	subIssueAfter  int
+	subIssueBefore int
 )
 
 func init() {
@@ -27,6 +28,7 @@ func init() {
 	subIssuesAddCmd.Flags().StringSliceVar(&subIssueLabel, "label", nil, "Labels for the new sub-issue (requires --title)")
 
 	subIssuesReorderCmd.Flags().IntVar(&subIssueAfter, "after", 0, "Place after this sibling issue number")
+	subIssuesReorderCmd.Flags().IntVar(&subIssueBefore, "before", 0, "Place before this sibling issue number")
 }
 
 var subIssuesCmd = &cobra.Command{
@@ -155,6 +157,10 @@ Examples:
 			return err
 		}
 
+		if len(args) == 2 && (cmd.Flags().Changed("title") || cmd.Flags().Changed("label")) {
+			return invalidInput("--title and --label are for a new issue: they cannot be used with a child number")
+		}
+
 		var childNum int
 
 		if len(args) == 2 {
@@ -260,12 +266,22 @@ var subIssuesRemoveCmd = &cobra.Command{
 var subIssuesReorderCmd = &cobra.Command{
 	Use:   "reorder <parent-number> <child-number>",
 	Short: "Reorder a sub-issue within its parent",
-	Long: `Move a sub-issue to a different position.
+	Long: `Move a sub-issue after or before another sub-issue of the same parent.
+Give either --after or --before.
 
 Examples:
-  gx sub-issues reorder 123 456 --after 789`,
+  gx sub-issues reorder 123 456 --after 789
+  gx sub-issues reorder 123 456 --before 789`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// The API wants exactly one of the two positions.
+		position, sibling := "afterId", subIssueAfter
+		if subIssueBefore != 0 {
+			position, sibling = "beforeId", subIssueBefore
+		}
+		if (subIssueAfter == 0) == (subIssueBefore == 0) || sibling < 0 {
+			return invalidInput("give either --after or --before with the number of another sub-issue")
+		}
 		c, err := getClient()
 		if err != nil {
 			return err
@@ -283,20 +299,16 @@ Examples:
 			return err
 		}
 
-		afterClause := ""
-		if subIssueAfter > 0 {
-			afterID, err := c.IssueNodeID(context.Background(), subIssueAfter)
-			if err != nil {
-				return err
-			}
-			afterClause = fmt.Sprintf(`, afterId: %q`, afterID)
+		siblingID, err := c.IssueNodeID(context.Background(), sibling)
+		if err != nil {
+			return err
 		}
 
 		query := fmt.Sprintf(`mutation {
-			reprioritizeSubIssue(input: {issueId: %q, subIssueId: %q%s}) {
+			reprioritizeSubIssue(input: {issueId: %q, subIssueId: %q, %s: %q}) {
 				issue { title }
 			}
-		}`, parentID, childID, afterClause)
+		}`, parentID, childID, position, siblingID)
 
 		if _, err := c.GraphQL(context.Background(), query, nil); err != nil {
 			return err

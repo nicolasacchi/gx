@@ -80,9 +80,10 @@ func TestAddProjectItem(t *testing.T) {
 
 func TestAddToBoardAndSet(t *testing.T) {
 	newMock(t)
+	points := 5.0
 	bf := boardFields{
 		Status:    "Backlog",
-		Points:    5,
+		Points:    &points,
 		Iteration: "Sprint 1",
 		Fields:    []string{"Component"},
 		Values:    []string{"API"},
