@@ -54,7 +54,7 @@ func newRecordingServer(t *testing.T) *dryRunRecorder {
 			`"organization":{"projectV2":{"id":"X","fields":{"nodes":[`+
 			`{"id":"F1","name":"Status","dataType":"SINGLE_SELECT","options":[{"id":"O1","name":"x"}]},`+
 			`{"id":"F2","name":"x","dataType":"SINGLE_SELECT","options":[{"id":"O1","name":"x"}]}]}}},`+
-			`"node":{"projectItems":{"nodes":[{"id":"I1","project":{"id":"X"}}]}}}}`)
+			`"node":{"project":{"number":3},"projectItems":{"nodes":[{"id":"I1","project":{"id":"X"}}]}}}}`)
 	}))
 	restore := client.OverrideEndpoints(srv.URL, srv.URL)
 	restoreUploads := client.OverrideUploadsEndpoint(srv.URL)
@@ -168,7 +168,8 @@ func TestDryRunExitsZeroOnIntendedMutation(t *testing.T) {
 func isDryRun(err error) bool { return err != nil && strings.Contains(err.Error(), "dry-run") }
 
 // mutatingLeaves are the state-changing leaves the generic walk can drive with
-// placeholder flags; each must stop with ErrDryRun. issues edit, comments, bulk
+// placeholder flags; each must stop with ErrDryRun. sub-issues reorder (one of two
+// flags), issues edit, comments, bulk
 // and attachments upload (which needs a real file) need real values and are
 // covered by TestDryRunReachesEveryMutatingCommand.
 var mutatingLeaves = []string{
@@ -177,7 +178,7 @@ var mutatingLeaves = []string{
 	"items add", "items add-draft", "items convert-draft", "items set", "items clear", "items archive",
 	"issues create", "issues close", "issues reopen", "issues assign", "issues transfer",
 	"issues develop", "issues pin", "issues unpin", "issues lock", "issues unlock",
-	"sub-issues add", "sub-issues remove", "sub-issues reorder",
+	"sub-issues add", "sub-issues remove",
 }
 
 // flagValue returns a value that gets a flag past its command's own validation.
@@ -237,7 +238,7 @@ var mutatingInvocations = [][]string{
 	{"milestones", "reopen", "1"},
 	{"items", "add", "1", "--project-number", "1"},
 	{"items", "add-draft", "--project-number", "1", "--title", "t"},
-	{"items", "convert-draft", "1", "--project-number", "1"},
+	{"items", "convert-draft", "1", "--project-number", "3"},
 	{"items", "set", "1", "--project-number", "1", "--status", "x"},
 	{"items", "clear", "1", "--project-number", "1", "--field", "x"},
 	{"items", "archive", "1", "--project-number", "1"},
@@ -254,7 +255,7 @@ var mutatingInvocations = [][]string{
 	{"issues", "unlock", "1"},
 	{"sub-issues", "add", "1", "2"},
 	{"sub-issues", "remove", "1", "2"},
-	{"sub-issues", "reorder", "1", "2"},
+	{"sub-issues", "reorder", "1", "2", "--after", "3"},
 	{"comments", "add", "1", "--body", "x"},
 	{"comments", "edit", "1", "--body", "x"},
 	{"comments", "delete", "1"},

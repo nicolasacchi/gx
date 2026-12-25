@@ -99,6 +99,8 @@ func smartHandler(t *testing.T) http.HandlerFunc {
 			io.WriteString(w, `{"data":{"organization":{"projectV2":{"id":"PROJ_1"}}}}`)
 		case strings.Contains(q, "issue(number:"):
 			io.WriteString(w, `{"data":{"repository":{"issue":{"id":"ISSUE_1"}}}}`)
+		case strings.Contains(q, "on ProjectV2Item {"):
+			io.WriteString(w, `{"data":{"repository":{"id":"REPO_1"},"node":{"project":{"number":3}}}}`)
 		case strings.Contains(q, "repository("):
 			io.WriteString(w, `{"data":{"repository":{"id":"REPO_1"}}}`)
 		default:
@@ -192,6 +194,8 @@ func resetFlags() {
 	limitFlag = 50
 	fullFlag = false
 	searchLabel, searchState, searchMilestone = nil, "", ""
+	subIssueTitle, subIssueLabel, subIssueAfter, subIssueBefore = "", nil, 0, 0
+	milestoneTitle, milestoneDue, milestoneDesc = "", "", ""
 	commentBody, commentBodyFile = "", ""
 	attachFiles, uploadLocalImages = nil, false
 	artifactType, artifactName, artifactBody, artifactBodyFile = "", "", "", ""

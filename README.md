@@ -144,7 +144,7 @@ Uploading needs write (push) access to the repository; without it GitHub answers
 | `sub-issues` | list, add, remove, reorder | **GraphQL** |
 | `milestones` | list, get, create, edit, close, reopen, issues | REST |
 | `iterations` | list, current | **GraphQL** |
-| `items` | add, set, clear, archive | **GraphQL** |
+| `items` | add, add-draft, convert-draft, get, set, clear, archive | **GraphQL** |
 | `board` | list, fields | **GraphQL** |
 | `bulk` | edit, close | REST |
 | `comments` | list, add, edit, delete (`--attach`, `--upload-local-images` on add/edit) | REST |

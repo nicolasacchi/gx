@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"strconv"
@@ -102,7 +103,7 @@ func init() {
 	issuesEditCmd.Flags().StringSliceVar(&issueAddLabel, "add-label", nil, "Add labels")
 	issuesEditCmd.Flags().StringSliceVar(&issueRemLabel, "remove-label", nil, "Remove labels")
 
-	issuesCloseCmd.Flags().StringVar(&issueCloseReason, "reason", "", "Close reason: completed, not_planned")
+	issuesCloseCmd.Flags().StringVar(&issueCloseReason, "reason", "", "Close reason: completed, not_planned, duplicate")
 
 	issuesReopenCmd.Flags().StringVar(&issueReopenReason, "reason", "reopened", "Reopen state_reason (default: reopened)")
 
@@ -201,6 +202,25 @@ Examples:
 			return err
 		}
 
+		if createProjectNum == 0 {
+			for _, name := range []string{"status", "priority", "points", "iteration", "field", "value"} {
+				if cmd.Flags().Changed(name) {
+					return invalidInput("--%s sets a board field: it needs --project-number", name)
+				}
+			}
+		}
+		// An empty value would be ignored, or fail only while the board is
+		// updated: the issue would exist without what was asked for.
+		if err := refuseEmptyFlags(cmd, "type", "milestone", "label", "assignee", "status", "priority", "iteration"); err != nil {
+			return err
+		}
+		if math.IsNaN(createPoints) || math.IsInf(createPoints, 0) {
+			return invalidInput("--points expects a finite number")
+		}
+		if len(itemsFields) != len(itemsValues) {
+			return invalidInput("--field and --value must be repeated the same number of times (%d field(s), %d value(s))", len(itemsFields), len(itemsValues))
+		}
+
 		body := issueBody
 		if issueBodyFile != "" {
 			content, err := os.ReadFile(issueBodyFile)
@@ -281,7 +301,7 @@ Examples:
 			bf := boardFields{
 				Status:    createStatus,
 				Priority:  createPriority,
-				Points:    createPoints,
+				Points:    changedFloat(cmd, "points", createPoints),
 				Iteration: createIteration,
 				Fields:    itemsFields,
 				Values:    itemsValues,
@@ -328,6 +348,13 @@ Examples:
 			return err
 		}
 
+		if err := refuseEmptyFlags(cmd, "title", "body-file", "type", "milestone", "state",
+			"assignee", "add-assignee", "remove-assignee", "add-label", "remove-label"); err != nil {
+			return err
+		}
+		if issueRemoveMilestone && issueMilestone != "" {
+			return invalidInput("give --milestone or --remove-milestone, not both")
+		}
 		fields := map[string]any{}
 		if issueTitle != "" {
 			fields["title"] = issueTitle
@@ -344,6 +371,9 @@ Examples:
 		plan, err := planAttachments(body, bodyBaseDir(issueBodyFile), bodyGiven)
 		if err != nil {
 			return err
+		}
+		if bodyGiven && body == "" && plan == nil {
+			return invalidInput("the new body is empty: gx does not erase an issue's body")
 		}
 		if body != "" {
 			fields["body"] = body
@@ -372,6 +402,10 @@ Examples:
 		// --assignee replaces the whole assignee set (PATCH semantics).
 		if len(issueAssignees) > 0 {
 			fields["assignees"] = issueAssignees
+		}
+
+		if len(fields) == 0 && plan == nil && len(issueAddAssignee)+len(issueRemAssignee)+len(issueAddLabel)+len(issueRemLabel) == 0 {
+			return invalidInput("nothing to edit: give at least one field to change")
 		}
 
 		if plan != nil {
@@ -479,6 +513,17 @@ func warnDroppedAssignees(data json.RawMessage, requested []string) {
 	}
 }
 
+// closeReason is --reason as the API spells it. "not planned", the spelling of
+// gh and of the web page, is accepted too.
+func closeReason(reason string) (string, error) {
+	r := strings.NewReplacer(" ", "_", "-", "_").Replace(strings.ToLower(strings.TrimSpace(reason)))
+	switch r {
+	case "", "completed", "not_planned", "duplicate":
+		return r, nil
+	}
+	return "", invalidInput("--reason must be completed, not_planned or duplicate, got %q", reason)
+}
+
 var issuesCloseCmd = &cobra.Command{
 	Use:   "close <number>",
 	Short: "Close an issue",
@@ -489,9 +534,13 @@ var issuesCloseCmd = &cobra.Command{
 			return err
 		}
 
+		reason, err := closeReason(issueCloseReason)
+		if err != nil {
+			return err
+		}
 		body := map[string]any{"state": "closed"}
-		if issueCloseReason != "" {
-			body["state_reason"] = issueCloseReason
+		if reason != "" {
+			body["state_reason"] = reason
 		}
 
 		if _, err := c.Patch(context.Background(), "issues/"+args[0], body); err != nil {
@@ -684,13 +733,21 @@ Example:
 			name = fmt.Sprintf("%d-%s", num, slugify(info.Repository.Issue.Title))
 		}
 		mutation := fmt.Sprintf(`mutation {
-			createLinkedBranch(input: {issueId: %q, oid: %q, name: %q}) {
+			createLinkedBranch(input: {issueId: %q, oid: %q, name: %s}) {
 				linkedBranch { ref { name } }
 			}
-		}`, info.Repository.Issue.ID, info.Repository.DefaultBranchRef.Target.Oid, name)
+		}`, info.Repository.Issue.ID, info.Repository.DefaultBranchRef.Target.Oid, client.String(name))
 		data, err := c.GraphQL(context.Background(), mutation, nil)
 		if err != nil {
 			return err
+		}
+		var resp struct {
+			CreateLinkedBranch struct {
+				LinkedBranch *struct{} `json:"linkedBranch"`
+			} `json:"createLinkedBranch"`
+		}
+		if json.Unmarshal(data, &resp) != nil || resp.CreateLinkedBranch.LinkedBranch == nil {
+			return fmt.Errorf("GitHub returned no linked branch: %q was not created (does it exist already?)", name)
 		}
 		if !quietFlag {
 			fmt.Fprintf(os.Stderr, "created branch %q linked to #%d\n", name, num)

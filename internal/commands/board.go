@@ -133,6 +133,12 @@ Examples:
 								dataType
 								options { id name }
 							}
+							... on ProjectV2MultiSelectField {
+								id
+								name
+								dataType
+								options: multiSelectOptions { id name }
+							}
 							... on ProjectV2IterationField {
 								id
 								name

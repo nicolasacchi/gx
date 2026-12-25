@@ -148,6 +148,9 @@ var milestonesEditCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if err := refuseEmptyFlags(cmd, "title", "due", "description"); err != nil {
+			return err
+		}
 		body := map[string]any{}
 		if milestoneTitle != "" {
 			body["title"] = milestoneTitle
@@ -157,6 +160,9 @@ var milestonesEditCmd = &cobra.Command{
 		}
 		if milestoneDesc != "" {
 			body["description"] = milestoneDesc
+		}
+		if len(body) == 0 {
+			return invalidInput("nothing to edit: give --title, --due or --description")
 		}
 		if _, err := c.Patch(context.Background(), "milestones/"+args[0], body); err != nil {
 			return err
