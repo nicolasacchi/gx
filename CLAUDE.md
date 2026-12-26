@@ -59,7 +59,7 @@ replaces the set), `--add-assignee`/`--remove-assignee`, `--milestone`/`--remove
 JSON (so `--jq` works) and warns when a requested assignee was silently dropped by GitHub.
 `create --project-number N` additionally adds the new issue to a board and applies
 `--status`/`--priority`/`--points`/`--iteration` + repeatable `--field`/`--value` in one call.
-Those board flags without `--project-number`, a blank `--type`/`--milestone`/`--label`/`--assignee` or
+Those board flags without `--project-number`, a blank `--title`/`--body`/`--body-file`/`--type`/`--milestone`/`--label`/`--assignee` or
 `--status`/`--priority`/`--iteration`/`--field`/`--value` and a `--points` that is not a finite number exit 3 before the
 issue is created. The parent, the board, its fields and option names are looked up before the first write (attachment
 uploads included), also under `--dry-run`. If a later step fails, `create` still prints the issue, exits non-zero and the
@@ -71,7 +71,8 @@ the error names it. Lists are registered with `listVar`, whose Value remembers a
 `--repo` and `--project`, which would fall back to the default repository.
 
 `edit` refuses (exit 3) a blank value and a call with nothing to change, instead of reporting an update that
-was not made: it cannot blank a body or a title. `close --reason` takes `completed`, `not_planned` (or
+was not made: it cannot blank a body or a title, and `issues edit`
+and `comments edit` refuse a body file without text, also next to `--attach`. `close --reason` takes `completed`, `not_planned` (or
 `"not planned"`) and `duplicate`. A write on an issue that was **transferred** gets a 301 from GitHub: gx does
 not follow it (Go would repeat it as a GET), it exits 3 with the new address and changes nothing.
 Other board fields are set with `items set` — together they let you fill every writable field
