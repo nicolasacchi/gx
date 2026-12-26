@@ -216,7 +216,7 @@ Examples:
 		}
 		// An empty value would be ignored, or fail only while the board is
 		// updated: the issue would exist without what was asked for.
-		if err := refuseEmptyFlags(cmd, "type", "milestone", "label", "assignee", "status", "priority", "iteration", "field", "value"); err != nil {
+		if err := refuseEmptyFlags(cmd, "title", "body", "body-file", "type", "milestone", "label", "assignee", "status", "priority", "iteration", "field", "value"); err != nil {
 			return err
 		}
 		if math.IsNaN(createPoints) || math.IsInf(createPoints, 0) {
@@ -394,12 +394,13 @@ Examples:
 			body = string(content)
 		}
 		bodyGiven := cmd.Flags().Changed("body") || issueBodyFile != ""
+		// Checked with --attach too: the attachment would replace the whole text.
+		if bodyGiven && isBlank(body) {
+			return invalidInput("the new body is empty: gx does not erase an issue's body")
+		}
 		plan, err := planAttachments(body, bodyBaseDir(issueBodyFile), bodyGiven)
 		if err != nil {
 			return err
-		}
-		if bodyGiven && body == "" && plan == nil {
-			return invalidInput("the new body is empty: gx does not erase an issue's body")
 		}
 		if body != "" {
 			fields["body"] = body

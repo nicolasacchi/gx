@@ -2,10 +2,12 @@ package commands
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +36,9 @@ func TestBlankValuesAreRefused(t *testing.T) {
 		{"--label", []string{"search", "--label", "a", "--label", ""}},
 		{"--label", []string{"issues", "create", "--title", "t", "--label", "a", "--label", ""}},
 		{"--type", []string{"issues", "create", "--title", "t", "--type", " "}},
+		{"--title", []string{"issues", "create", "--title", " "}},
+		{"--body", []string{"issues", "create", "--title", "t", "--body", ""}},
+		{"--body-file", []string{"issues", "create", "--title", "t", "--body-file", ""}},
 		{"--value", []string{"issues", "create", "--title", "t", "--project-number", "3", "--field", "External Key", "--value", ""}},
 		{"--add-label", []string{"issues", "edit", "1", "--add-label", "a", "--add-label", ""}},
 		{"--remove-label", []string{"issues", "edit", "1", "--remove-label", "a,"}},
@@ -63,6 +68,34 @@ func TestBlankValuesAreRefused(t *testing.T) {
 				t.Errorf("sent %v", *writes)
 			}
 		})
+	}
+}
+
+// A file without text, as a failed generator leaves, must not replace the text
+// that is there, also when attachments would fill the new body.
+func TestEditKeepsTheTextWhenTheFileIsEmpty(t *testing.T) {
+	for _, content := range []string{"", "\n"} {
+		file := writeFile(t, t.TempDir(), "report.md", content)
+		for _, command := range [][]string{
+			{"issues", "edit", "1", "--body-file", file},
+			{"comments", "edit", "555", "--file", file},
+		} {
+			for _, extra := range [][]string{nil, {"--attach", "testdata/chart.png"}, {"--upload-local-images"}} {
+				args := slices.Concat(command, extra)
+				t.Run(fmt.Sprintf("%q %v", content, args), func(t *testing.T) {
+					t.Setenv("GX_OWNER", "acme")
+					t.Setenv("GX_REPO", "webapp")
+					writes := recordWrites(t, nil)
+					_, _, err := runGxBoth(t, args...)
+					if exitCodeOf(err) != 3 || !strings.Contains(err.Error(), "the new body is empty") {
+						t.Errorf("err = %v, want the empty body refused (exit 3)", err)
+					}
+					if len(*writes) != 0 {
+						t.Errorf("sent %v", *writes)
+					}
+				})
+			}
+		}
 	}
 }
 

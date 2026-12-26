@@ -159,6 +159,9 @@ body when neither --body nor --file is given. --upload-local-images works as on
 			body = string(content)
 		}
 		bodyGiven := cmd.Flags().Changed("body") || commentBodyFile != ""
+		if bodyGiven && isBlank(body) {
+			return invalidInput("the new body is empty: gx does not erase a comment's text")
+		}
 		if body == "" && len(attachFiles) == 0 {
 			return fmt.Errorf("provide --body, --file or --attach")
 		}
