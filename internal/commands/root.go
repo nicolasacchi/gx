@@ -53,7 +53,7 @@ func Execute() error {
 		}
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) {
-			output.PrintError(apiErr.Error(), apiErr.StatusCode)
+			output.PrintError(err.Error(), apiErr.StatusCode)
 			os.Exit(apiErr.ExitCode())
 		}
 	}
@@ -61,6 +61,10 @@ func Execute() error {
 }
 
 func getClient() (*client.Client, error) {
+	// A blank one would fall back to the default repository.
+	if err := refuseEmptyFlags(rootCmd, "owner", "repo", "project"); err != nil {
+		return nil, err
+	}
 	creds, err := config.LoadCredentials(tokenFlag, ownerFlag, repoFlag, projectFlag)
 	if err != nil {
 		return nil, err

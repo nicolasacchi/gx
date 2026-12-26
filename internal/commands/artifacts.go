@@ -442,22 +442,6 @@ func invalidInput(format string, a ...any) error {
 	return &client.APIError{Kind: "validation", Detail: fmt.Sprintf(format, a...)}
 }
 
-// refuseEmptyFlags fails when one of the named flags was given an empty value,
-// which gx would otherwise leave out of the request and still report success.
-func refuseEmptyFlags(cmd *cobra.Command, names ...string) error {
-	for _, name := range names {
-		f := cmd.Flags().Lookup(name)
-		empty := ""
-		if f.Value.Type() == "stringSlice" {
-			empty = "[]"
-		}
-		if f.Changed && f.Value.String() == empty {
-			return invalidInput("--%s is empty: give a value or leave it out", name)
-		}
-	}
-	return nil
-}
-
 func positiveNumber(what, s string) (int, error) {
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 1 {

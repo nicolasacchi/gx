@@ -13,7 +13,7 @@ import (
 )
 
 // recordWrites is newMock that also keeps every write: "METHOD /path body" for
-// REST, the document itself for a GraphQL mutation. respond may answer first.
+// REST and attachment uploads, the document itself for a GraphQL mutation. respond may answer first.
 func recordWrites(t *testing.T, respond func(w http.ResponseWriter, document string) bool) *[]string {
 	t.Helper()
 	writes := &[]string{}
@@ -25,6 +25,8 @@ func recordWrites(t *testing.T, respond func(w http.ResponseWriter, document str
 			if r.Method != http.MethodGet {
 				*writes = append(*writes, r.Method+" "+r.URL.Path+" "+string(b))
 			}
+		} else if strings.Contains(r.URL.Path, "user-attachments") {
+			*writes = append(*writes, r.Method+" "+r.URL.Path)
 		} else {
 			var doc struct{ Query string }
 			_ = json.Unmarshal(b, &doc)
@@ -38,7 +40,8 @@ func recordWrites(t *testing.T, respond func(w http.ResponseWriter, document str
 		mock(w, r)
 	}))
 	restore := client.OverrideEndpoints(srv.URL, srv.URL)
-	t.Cleanup(func() { restore(); srv.Close() })
+	restoreUploads := client.OverrideUploadsEndpoint(srv.URL)
+	t.Cleanup(func() { restore(); restoreUploads(); srv.Close() })
 	return writes
 }
 

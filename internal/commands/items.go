@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -374,12 +375,39 @@ Examples:
 			return err
 		}
 
-		if err := refuseEmptyFlags(cmd, "status", "priority", "iteration"); err != nil {
+		if err := refuseEmptyFlags(cmd, "status", "priority", "iteration", "field"); err != nil {
+			return err
+		}
+		if slices.ContainsFunc(itemsValues, isBlank) {
+			return invalidInput("--value has a blank value (an unset shell variable?): to erase a field use 'gx items clear %d --project-number %d --field <name>'", issueNum, itemsProjectNum)
+		}
+		if len(itemsFields) != len(itemsValues) {
+			return invalidInput("--field and --value must be repeated the same number of times (%d field(s), %d value(s))", len(itemsFields), len(itemsValues))
+		}
+		bf := boardFields{
+			Status:    itemsStatus,
+			Priority:  itemsPriority,
+			Points:    changedFloat(cmd, "points", itemsPoints),
+			Iteration: itemsIteration,
+			Fields:    itemsFields,
+			Values:    itemsValues,
+		}
+		if !bf.any() {
+			return fmt.Errorf("no fields to update; use --status, --priority, --points, --iteration, or --field/--value")
+		}
+
+		// Get project ID
+		projectID, err := c.ProjectNodeID(context.Background(), itemsProjectNum)
+		if err != nil {
 			return err
 		}
 
-		// Get project ID and item ID
-		projectID, err := c.ProjectNodeID(context.Background(), itemsProjectNum)
+		// Get all fields for auto-resolution, before the first write
+		fields, err := getProjectFields(c, itemsProjectNum)
+		if err != nil {
+			return err
+		}
+		writes, err := bf.resolve(fields)
 		if err != nil {
 			return err
 		}
@@ -399,50 +427,12 @@ Examples:
 			}
 		}
 
-		// Get all fields for auto-resolution
-		fields, err := getProjectFields(c, itemsProjectNum)
-		if err != nil {
+		if err := setFields(c, projectID, itemID, writes); err != nil {
 			return err
-		}
-
-		updated := 0
-
-		if itemsStatus != "" {
-			if err := setFieldValue(c, projectID, itemID, fields, "Status", itemsStatus); err != nil {
-				return fmt.Errorf("set status: %w", err)
-			}
-			updated++
-		}
-		if itemsPriority != "" {
-			if err := setFieldValue(c, projectID, itemID, fields, "Priority", itemsPriority); err != nil {
-				return fmt.Errorf("set priority: %w", err)
-			}
-			updated++
-		}
-		if cmd.Flags().Changed("points") {
-			if err := setNumberField(c, projectID, itemID, fields, "Story Points", itemsPoints); err != nil {
-				return fmt.Errorf("set points: %w", err)
-			}
-			updated++
-		}
-		if itemsIteration != "" {
-			if err := setIterationField(c, projectID, itemID, fields, itemsIteration); err != nil {
-				return fmt.Errorf("set iteration: %w", err)
-			}
-			updated++
-		}
-		n, err := setCustomFields(c, projectID, itemID, fields, itemsFields, itemsValues)
-		if err != nil {
-			return err
-		}
-		updated += n
-
-		if updated == 0 {
-			return fmt.Errorf("no fields to update; use --status, --priority, --points, --iteration, or --field/--value")
 		}
 
 		if !quietFlag {
-			fmt.Fprintf(os.Stderr, "updated %d field(s) on #%d\n", updated, issueNum)
+			fmt.Fprintf(os.Stderr, "updated %d field(s) on #%d\n", len(writes), issueNum)
 		}
 		return nil
 	},
@@ -640,10 +630,17 @@ func equalsIgnoreCase(a, b string) bool {
 	return strings.EqualFold(a, b)
 }
 
-// setCustomField sets one project field by name, dispatching on the field's
-// declared DataType so errors are precise (e.g. a bad single-select option
-// reports "option not found" instead of an opaque type error from a fallback).
-func setCustomField(c *client.Client, projectID, itemID string, fields []projectField, name, value string) error {
+// fieldWrite is a project field value ready to send: names already resolved.
+type fieldWrite struct {
+	name    string // as shown in an error
+	fieldID string
+	value   string // fields of a ProjectV2FieldValue
+}
+
+// customFieldWrite resolves one project field by name, dispatching on the
+// field's declared DataType so errors are precise (e.g. a bad single-select
+// option reports "option not found" instead of an opaque type error).
+func customFieldWrite(fields []projectField, name, value string) (fieldWrite, error) {
 	var f *projectField
 	for i := range fields {
 		if strings.EqualFold(fields[i].Name, name) {
@@ -652,46 +649,32 @@ func setCustomField(c *client.Client, projectID, itemID string, fields []project
 		}
 	}
 	if f == nil {
-		return fmt.Errorf("field %q not found", name)
+		return fieldWrite{}, fmt.Errorf("field %q not found", name)
 	}
 	switch f.DataType {
 	case "SINGLE_SELECT":
-		return setFieldValue(c, projectID, itemID, fields, name, value)
+		return optionWrite(fields, name, value)
 	case "MULTI_SELECT":
-		return setMultiSelectField(c, projectID, itemID, *f, value)
+		return multiSelectWrite(*f, value)
 	case "NUMBER":
 		num, err := strconv.ParseFloat(value, 64)
 		if err != nil {
-			return fmt.Errorf("field %q expects a number, got %q", name, value)
+			return fieldWrite{}, fmt.Errorf("field %q expects a number, got %q", name, value)
 		}
-		return setNumberField(c, projectID, itemID, fields, name, num)
+		return numberWrite(fields, name, num)
 	case "TEXT":
-		return setTextField(c, projectID, itemID, fields, name, value)
+		return fieldWrite{name, f.ID, "text: " + client.String(value)}, nil
 	case "DATE":
 		if !validDate(value) {
-			return fmt.Errorf("field %q expects a date as YYYY-MM-DD, got %q", name, value)
+			return fieldWrite{}, fmt.Errorf("field %q expects a date as YYYY-MM-DD, got %q", name, value)
 		}
-		return setDateField(c, projectID, itemID, fields, name, value)
+		return fieldWrite{name, f.ID, fmt.Sprintf("date: %q", value)}, nil
 	case "ITERATION":
 		// Only this field: another one may have an iteration with the same title.
-		return setIterationField(c, projectID, itemID, []projectField{*f}, value)
+		return iterationWrite([]projectField{*f}, value)
 	default:
-		return fmt.Errorf("field %q has unsupported type %q", name, f.DataType)
+		return fieldWrite{}, fmt.Errorf("field %q has unsupported type %q", name, f.DataType)
 	}
-}
-
-// setCustomFields applies a parallel list of --field/--value pairs and returns
-// how many were set.
-func setCustomFields(c *client.Client, projectID, itemID string, fields []projectField, names, values []string) (int, error) {
-	if len(names) != len(values) {
-		return 0, fmt.Errorf("--field and --value must be repeated the same number of times (%d field(s), %d value(s))", len(names), len(values))
-	}
-	for i := range names {
-		if err := setCustomField(c, projectID, itemID, fields, names[i], values[i]); err != nil {
-			return i, fmt.Errorf("set %q: %w", names[i], err)
-		}
-	}
-	return len(names), nil
 }
 
 func validDate(s string) bool {
@@ -740,21 +723,46 @@ func changedFloat(cmd *cobra.Command, name string, v float64) *float64 {
 	return &v
 }
 
+// resolve turns the values into writes, or fails without having sent anything.
+func (b boardFields) resolve(fields []projectField) ([]fieldWrite, error) {
+	var writes []fieldWrite
+	var err error
+	add := func(what string, w fieldWrite, e error) {
+		if e != nil && err == nil {
+			err = fmt.Errorf("set %s: %w", what, e)
+		}
+		writes = append(writes, w)
+	}
+	if b.Status != "" {
+		w, e := optionWrite(fields, "Status", b.Status)
+		add("status", w, e)
+	}
+	if b.Priority != "" {
+		w, e := optionWrite(fields, "Priority", b.Priority)
+		add("priority", w, e)
+	}
+	if b.Points != nil {
+		w, e := numberWrite(fields, "Story Points", *b.Points)
+		add("points", w, e)
+	}
+	if b.Iteration != "" {
+		w, e := iterationWrite(fields, b.Iteration)
+		add("iteration", w, e)
+	}
+	for i, name := range b.Fields {
+		w, e := customFieldWrite(fields, name, b.Values[i])
+		add(strconv.Quote(name), w, e)
+	}
+	return writes, err
+}
+
 func (b boardFields) any() bool {
 	return b.Status != "" || b.Priority != "" || b.Points != nil || b.Iteration != "" || len(b.Fields) > 0
 }
 
 // addToBoardAndSet adds a freshly-created issue to a project board and applies
-// the requested field values in one shot. Used by `issues create`.
-func addToBoardAndSet(c *client.Client, projectNum, issueNum int, bf boardFields) error {
-	projectID, err := c.ProjectNodeID(context.Background(), projectNum)
-	if err != nil {
-		return err
-	}
-	issueID, err := c.IssueNodeID(context.Background(), issueNum)
-	if err != nil {
-		return err
-	}
+// the resolved field values in one shot. Used by `issues create`.
+func addToBoardAndSet(c *client.Client, projectID, issueID string, writes []fieldWrite) error {
 	itemID, err := addProjectItem(c, projectID, issueID)
 	if err != nil {
 		return err
@@ -762,37 +770,7 @@ func addToBoardAndSet(c *client.Client, projectNum, issueNum int, bf boardFields
 	if itemID == "" {
 		return fmt.Errorf("added to project but no item id returned")
 	}
-	if !bf.any() {
-		return nil
-	}
-	fields, err := getProjectFields(c, projectNum)
-	if err != nil {
-		return err
-	}
-	if bf.Status != "" {
-		if err := setFieldValue(c, projectID, itemID, fields, "Status", bf.Status); err != nil {
-			return fmt.Errorf("set status: %w", err)
-		}
-	}
-	if bf.Priority != "" {
-		if err := setFieldValue(c, projectID, itemID, fields, "Priority", bf.Priority); err != nil {
-			return fmt.Errorf("set priority: %w", err)
-		}
-	}
-	if bf.Points != nil {
-		if err := setNumberField(c, projectID, itemID, fields, "Story Points", *bf.Points); err != nil {
-			return fmt.Errorf("set points: %w", err)
-		}
-	}
-	if bf.Iteration != "" {
-		if err := setIterationField(c, projectID, itemID, fields, bf.Iteration); err != nil {
-			return fmt.Errorf("set iteration: %w", err)
-		}
-	}
-	if _, err := setCustomFields(c, projectID, itemID, fields, bf.Fields, bf.Values); err != nil {
-		return err
-	}
-	return nil
+	return setFields(c, projectID, itemID, writes)
 }
 
 func findProjectItemID(c *client.Client, projectID string, issueNum int) (string, error) {
@@ -845,25 +823,34 @@ func findProjectItemID(c *client.Client, projectID string, issueNum int) (string
 	return "", fmt.Errorf("issue not found in project")
 }
 
-func setFieldValue(c *client.Client, projectID, itemID string, fields []projectField, fieldName, value string) error {
-	fieldID, optionID := resolveOptionID(fields, fieldName, value)
-	if fieldID == "" || optionID == "" {
-		return fmt.Errorf("field %q option %q not found", fieldName, value)
-	}
-	query := fmt.Sprintf(`mutation {
+// setFields sends the writes in order and stops at the first failure.
+func setFields(c *client.Client, projectID, itemID string, writes []fieldWrite) error {
+	for _, w := range writes {
+		query := fmt.Sprintf(`mutation {
 		updateProjectV2ItemFieldValue(input: {
 			projectId: %q, itemId: %q, fieldId: %q,
-			value: {singleSelectOptionId: %q}
+			value: {%s}
 		}) { projectV2Item { id } }
-	}`, projectID, itemID, fieldID, optionID)
-	_, err := c.GraphQL(context.Background(), query, nil)
-	return err
+	}`, projectID, itemID, w.fieldID, w.value)
+		if _, err := c.GraphQL(context.Background(), query, nil); err != nil {
+			return fmt.Errorf("set %q: %w", w.name, err)
+		}
+	}
+	return nil
 }
 
-// setMultiSelectField replaces the options of a multi-select field. value is
+func optionWrite(fields []projectField, fieldName, value string) (fieldWrite, error) {
+	fieldID, optionID := resolveOptionID(fields, fieldName, value)
+	if fieldID == "" || optionID == "" {
+		return fieldWrite{}, fmt.Errorf("field %q option %q not found", fieldName, value)
+	}
+	return fieldWrite{fieldName, fieldID, fmt.Sprintf("singleSelectOptionId: %q", optionID)}, nil
+}
+
+// multiSelectWrite replaces the options of a multi-select field. value is
 // one option name or several separated by commas; a name that contains a comma
 // is recognised when it is the whole value.
-func setMultiSelectField(c *client.Client, projectID, itemID string, f projectField, value string) error {
+func multiSelectWrite(f projectField, value string) (fieldWrite, error) {
 	field := []projectField{f}
 	names := strings.Split(value, ",")
 	if _, id := resolveOptionID(field, f.Name, value); id != "" {
@@ -874,79 +861,28 @@ func setMultiSelectField(c *client.Client, projectID, itemID string, f projectFi
 		name = strings.TrimSpace(name)
 		_, id := resolveOptionID(field, f.Name, name)
 		if id == "" {
-			return fmt.Errorf("field %q option %q not found", f.Name, name)
+			return fieldWrite{}, fmt.Errorf("field %q option %q not found", f.Name, name)
 		}
 		ids = append(ids, strconv.Quote(id))
 	}
-	query := fmt.Sprintf(`mutation {
-		updateProjectV2ItemFieldValue(input: {
-			projectId: %q, itemId: %q, fieldId: %q,
-			value: {multiSelectOptionIds: [%s]}
-		}) { projectV2Item { id } }
-	}`, projectID, itemID, f.ID, strings.Join(ids, ", "))
-	_, err := c.GraphQL(context.Background(), query, nil)
-	return err
+	return fieldWrite{f.Name, f.ID, fmt.Sprintf("multiSelectOptionIds: [%s]", strings.Join(ids, ", "))}, nil
 }
 
-func setNumberField(c *client.Client, projectID, itemID string, fields []projectField, fieldName string, value float64) error {
+func numberWrite(fields []projectField, fieldName string, value float64) (fieldWrite, error) {
 	fieldID := resolveFieldID(fields, fieldName)
 	if fieldID == "" {
-		return fmt.Errorf("field %q not found", fieldName)
+		return fieldWrite{}, fmt.Errorf("field %q not found", fieldName)
 	}
 	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return fmt.Errorf("field %q expects a finite number", fieldName)
+		return fieldWrite{}, fmt.Errorf("field %q expects a finite number", fieldName)
 	}
-	query := fmt.Sprintf(`mutation {
-		updateProjectV2ItemFieldValue(input: {
-			projectId: %q, itemId: %q, fieldId: %q,
-			value: {number: %s}
-		}) { projectV2Item { id } }
-	}`, projectID, itemID, fieldID, strconv.FormatFloat(value, 'f', -1, 64))
-	_, err := c.GraphQL(context.Background(), query, nil)
-	return err
+	return fieldWrite{fieldName, fieldID, "number: " + strconv.FormatFloat(value, 'f', -1, 64)}, nil
 }
 
-func setTextField(c *client.Client, projectID, itemID string, fields []projectField, fieldName, value string) error {
-	fieldID := resolveFieldID(fields, fieldName)
-	if fieldID == "" {
-		return fmt.Errorf("field %q not found", fieldName)
-	}
-	query := fmt.Sprintf(`mutation {
-		updateProjectV2ItemFieldValue(input: {
-			projectId: %q, itemId: %q, fieldId: %q,
-			value: {text: %s}
-		}) { projectV2Item { id } }
-	}`, projectID, itemID, fieldID, client.String(value))
-	_, err := c.GraphQL(context.Background(), query, nil)
-	return err
-}
-
-func setDateField(c *client.Client, projectID, itemID string, fields []projectField, fieldName, value string) error {
-	fieldID := resolveFieldID(fields, fieldName)
-	if fieldID == "" {
-		return fmt.Errorf("field %q not found", fieldName)
-	}
-	query := fmt.Sprintf(`mutation {
-		updateProjectV2ItemFieldValue(input: {
-			projectId: %q, itemId: %q, fieldId: %q,
-			value: {date: %q}
-		}) { projectV2Item { id } }
-	}`, projectID, itemID, fieldID, value)
-	_, err := c.GraphQL(context.Background(), query, nil)
-	return err
-}
-
-func setIterationField(c *client.Client, projectID, itemID string, fields []projectField, iterTitle string) error {
+func iterationWrite(fields []projectField, iterTitle string) (fieldWrite, error) {
 	fieldID, iterID := resolveIterationID(fields, iterTitle)
 	if fieldID == "" || iterID == "" {
-		return fmt.Errorf("iteration %q not found", iterTitle)
+		return fieldWrite{}, fmt.Errorf("iteration %q not found", iterTitle)
 	}
-	query := fmt.Sprintf(`mutation {
-		updateProjectV2ItemFieldValue(input: {
-			projectId: %q, itemId: %q, fieldId: %q,
-			value: {iterationId: %q}
-		}) { projectV2Item { id } }
-	}`, projectID, itemID, fieldID, iterID)
-	_, err := c.GraphQL(context.Background(), query, nil)
-	return err
+	return fieldWrite{"iteration", fieldID, fmt.Sprintf("iterationId: %q", iterID)}, nil
 }

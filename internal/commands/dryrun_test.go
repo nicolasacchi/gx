@@ -53,6 +53,8 @@ func newRecordingServer(t *testing.T) *dryRunRecorder {
 		io.WriteString(w, `{"data":{"repository":{"id":"X","issue":{"id":"X","title":"t"},"defaultBranchRef":{"target":{"oid":"abc"}}},`+
 			`"organization":{"projectV2":{"id":"X","fields":{"nodes":[`+
 			`{"id":"F1","name":"Status","dataType":"SINGLE_SELECT","options":[{"id":"O1","name":"x"}]},`+
+			`{"id":"F3","name":"Priority","dataType":"SINGLE_SELECT","options":[{"id":"O1","name":"x"}]},`+
+			`{"id":"F4","name":"Sprint","dataType":"ITERATION","configuration":{"iterations":[{"id":"N1","title":"x"}]}},`+
 			`{"id":"F2","name":"x","dataType":"SINGLE_SELECT","options":[{"id":"O1","name":"x"}]}]}}},`+
 			`"node":{"project":{"number":3},"projectItems":{"nodes":[{"id":"I1","project":{"id":"X"}}]}}}}`)
 	}))

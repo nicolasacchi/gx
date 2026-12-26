@@ -25,7 +25,7 @@ func init() {
 	subIssuesCmd.AddCommand(subIssuesReorderCmd)
 
 	subIssuesAddCmd.Flags().StringVar(&subIssueTitle, "title", "", "Create a new issue and link as sub-issue")
-	subIssuesAddCmd.Flags().StringSliceVar(&subIssueLabel, "label", nil, "Labels for the new sub-issue (requires --title)")
+	listVar(subIssuesAddCmd, &subIssueLabel, "label", "Labels for the new sub-issue (requires --title)")
 
 	subIssuesReorderCmd.Flags().IntVar(&subIssueAfter, "after", 0, "Place after this sibling issue number")
 	subIssuesReorderCmd.Flags().IntVar(&subIssueBefore, "before", 0, "Place before this sibling issue number")
@@ -161,7 +161,22 @@ Examples:
 			return invalidInput("--title and --label are for a new issue: they cannot be used with a child number")
 		}
 
+		if err := refuseEmptyFlags(cmd, "title", "label"); err != nil {
+			return err
+		}
+		if len(args) == 1 && subIssueTitle == "" {
+			return fmt.Errorf("provide child issue number or --title to create a new one")
+		}
+
+		// Before the create: a wrong parent must not leave an orphan issue.
+		parentID, err := c.IssueNodeID(context.Background(), parentNum)
+		if err != nil {
+			return fmt.Errorf("resolve parent #%d: %w", parentNum, err)
+		}
+
 		var childNum int
+		// notLinked names the issue this command created when a later step fails.
+		notLinked := func(err error) error { return err }
 
 		if len(args) == 2 {
 			// Link existing issue
@@ -169,7 +184,7 @@ Examples:
 			if err != nil {
 				return err
 			}
-		} else if subIssueTitle != "" {
+		} else {
 			// Create new issue first
 			fields := map[string]any{"title": subIssueTitle}
 			if len(subIssueLabel) > 0 {
@@ -185,18 +200,14 @@ Examples:
 			if !quietFlag {
 				fmt.Fprintf(os.Stderr, "created: #%d\n", childNum)
 			}
-		} else {
-			return fmt.Errorf("provide child issue number or --title to create a new one")
+			notLinked = func(err error) error {
+				return fmt.Errorf("issue #%d was created but is not linked (retry with 'gx sub-issues add %d %d'): %w", childNum, parentNum, childNum, err)
+			}
 		}
 
-		// Resolve node IDs
-		parentID, err := c.IssueNodeID(context.Background(), parentNum)
-		if err != nil {
-			return fmt.Errorf("resolve parent #%d: %w", parentNum, err)
-		}
 		childID, err := c.IssueNodeID(context.Background(), childNum)
 		if err != nil {
-			return fmt.Errorf("resolve child #%d: %w", childNum, err)
+			return notLinked(fmt.Errorf("resolve child #%d: %w", childNum, err))
 		}
 
 		// Link as sub-issue
@@ -209,7 +220,7 @@ Examples:
 
 		data, err := c.GraphQL(context.Background(), query, nil)
 		if err != nil {
-			return err
+			return notLinked(err)
 		}
 
 		if !quietFlag {

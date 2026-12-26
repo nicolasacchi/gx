@@ -2,8 +2,6 @@ package commands
 
 import (
 	"testing"
-
-	"github.com/nicolasacchi/gx/internal/client"
 )
 
 func testFields() []projectField {
@@ -64,10 +62,9 @@ func TestValidDate(t *testing.T) {
 	}
 }
 
-// TestSetCustomFieldErrorBranches covers the paths that return before any
+// TestCustomFieldWriteErrorBranches covers the paths that return before any
 // network call — type-dispatched validation errors.
-func TestSetCustomFieldErrorBranches(t *testing.T) {
-	c := client.New("t", "o", "r", false)
+func TestCustomFieldWriteErrorBranches(t *testing.T) {
 	f := testFields()
 	cases := []struct {
 		name, field, value string
@@ -79,19 +76,9 @@ func TestSetCustomFieldErrorBranches(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := setCustomField(c, "proj", "item", f, tc.field, tc.value); err == nil {
+			if _, err := customFieldWrite(f, tc.field, tc.value); err == nil {
 				t.Errorf("expected error for %s/%s", tc.field, tc.value)
 			}
 		})
-	}
-}
-
-func TestSetCustomFieldsLengthMismatch(t *testing.T) {
-	c := client.New("t", "o", "r", false)
-	if _, err := setCustomFields(c, "p", "i", testFields(), []string{"Status"}, []string{}); err == nil {
-		t.Error("expected error when --field and --value counts differ")
-	}
-	if n, err := setCustomFields(c, "p", "i", testFields(), nil, nil); err != nil || n != 0 {
-		t.Errorf("empty should be no-op: n=%d err=%v", n, err)
 	}
 }

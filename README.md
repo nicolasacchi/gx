@@ -75,6 +75,14 @@ gx artifacts edit 123 1 --body-file plan.md
 Lists print a count line on stderr (`labels: 50`), with a note when `--limit` cut them ("there are more"). `--quiet` hides
 success messages and tips, but this line and its note stay; add `2>/dev/null` to drop them, which also hides errors.
 
+A flag given with a blank value (`--milestone "$M"` with `M` unset) exits 3 in `bulk`, `issues create`/`edit`,
+`sub-issues add`, `items set`, `milestones edit` and `comments edit`, and for `--label` also in `issues list` and `search`: left out, it would make the command act on more than was asked. The same goes for one
+blank occurrence of a repeated flag and for `--owner`, `--repo` and `--project`. To erase a board field use `gx items clear`.
+
+`issues create` and `sub-issues add` look up the parent, the board and its fields before they create the issue, also with
+`--dry-run`. If a later step fails, the exit code is not 0 and the error gives the number of the issue that exists already.
+`--dry-run` shows the first write of a command and says that more may follow.
+
 ## Artifacts
 
 `gx artifacts` manages GitHub's [issue artifacts](https://docs.github.com/en/rest/issues/artifacts): Markdown and

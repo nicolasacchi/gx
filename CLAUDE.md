@@ -29,7 +29,7 @@ Subcommand help pages only name these flags (`cobrahelp.Compact` in `root.go`, g
 | `--verbose` | false | Print requests to stderr |
 | `--quiet` | false | Suppress success messages and tips. The count line of a list (`labels: 50`) and the note on it that the list was cut ("there are more") stay on stderr, so a script can see an incomplete list |
 | `--yes` / `--confirm` | false | Confirm destructive operations (`bulk close/edit`, `comments delete`, `artifacts delete`) |
-| `--dry-run` | false | Enforced in the client for EVERY write (REST POST/PATCH/PUT/DELETE, GraphQL mutations, attachment uploads) and for the local `config add/remove/use` writes: prints the intended mutation to stderr and exits 0 without sending. Reads (GET, GraphQL queries) still run. A command with several mutations stops at, and shows, the first one (`artifacts create` shows them all). Position-independent: `gx --dry-run items set …`, `gx items --dry-run set …` and `gx items set … --dry-run` are equivalent (tested) |
+| `--dry-run` | false | Enforced in the client for EVERY write (REST POST/PATCH/PUT/DELETE, GraphQL mutations, attachment uploads) and for the local `config add/remove/use` writes: prints the intended mutation to stderr and exits 0 without sending. Reads (GET, GraphQL queries) still run. A command with several mutations stops at, and shows, the first one, with a note that more may follow (`artifacts create` shows them all). Position-independent: `gx --dry-run items set …`, `gx items --dry-run set …` and `gx items set … --dry-run` are equivalent (tested) |
 
 ## Commands
 
@@ -59,9 +59,18 @@ replaces the set), `--add-assignee`/`--remove-assignee`, `--milestone`/`--remove
 JSON (so `--jq` works) and warns when a requested assignee was silently dropped by GitHub.
 `create --project-number N` additionally adds the new issue to a board and applies
 `--status`/`--priority`/`--points`/`--iteration` + repeatable `--field`/`--value` in one call.
-Those board flags without `--project-number`, an empty `--type`/`--milestone`/`--label`/`--assignee` or
-`--status`/`--priority`/`--iteration` and a `--points` that is not a finite number exit 3 before the issue is created.
-`edit` refuses (exit 3) an empty value and a call with nothing to change, instead of reporting an update that
+Those board flags without `--project-number`, a blank `--type`/`--milestone`/`--label`/`--assignee` or
+`--status`/`--priority`/`--iteration`/`--field`/`--value` and a `--points` that is not a finite number exit 3 before the
+issue is created. The parent, the board, its fields and option names are looked up before the first write (attachment
+uploads included), also under `--dry-run`. If a later step fails, `create` still prints the issue, exits non-zero and the
+error names it; `sub-issues add --title` works the same way.
+
+**Blank values** (`refuseEmptyFlags` in `internal/commands/blank.go`): a flag given but blank after trimming exits 3 and
+the error names it. Lists are registered with `listVar`, whose Value remembers a blank element or occurrence (pflag drops
+`--label ""`): use it for every new list flag and name the flag in `refuseEmptyFlags`. `getClient` checks `--owner`,
+`--repo` and `--project`, which would fall back to the default repository.
+
+`edit` refuses (exit 3) a blank value and a call with nothing to change, instead of reporting an update that
 was not made: it cannot blank a body or a title. `close --reason` takes `completed`, `not_planned` (or
 `"not planned"`) and `duplicate`. A write on an issue that was **transferred** gets a 301 from GitHub: gx does
 not follow it (Go would repeat it as a GET), it exits 3 with the new address and changes nothing.
@@ -106,7 +115,7 @@ gx items set 123 --project-number 1 --status "Ready" --add-if-missing           
 gx items clear 123 --project-number 1 --field "Story Points"
 ```
 
-`items set` dispatches `--field/--value` by the field's declared type (single-select / multi-select / number / text / date / iteration), so a bad single-select option reports `option "X" not found` rather than an opaque GraphQL error. `--field`/`--value` are repeatable and must be given the same number of times.
+`items set` dispatches `--field/--value` by the field's declared type (single-select / multi-select / number / text / date / iteration), so a bad single-select option reports `option "X" not found` rather than an opaque GraphQL error. `--field`/`--value` are repeatable and must be given the same number of times. Every name is resolved before the first write, and a blank `--value` exits 3: `items clear` erases a field.
 
 ### board (GraphQL)
 ```bash
@@ -143,7 +152,7 @@ gx bulk close --label "needs:spec" --dry-run    # preview matches, send nothing
 
 **Write-safety gate.** `bulk close` and `bulk edit` change many issues at once (often the sole
 source of truth for task state), so they are guarded twice: (1) they **require at
-least one selector** (`--label` or `--milestone`) — an empty filter can never
+least one selector** (`--label` or `--milestone`), and a blank one, also next to a good one, exits 3 — an empty filter can never
 resolve to "the first 100 open issues" and silently close live tickets; (2) they
 **refuse unless `--yes`/`--confirm`** is passed, exiting code `6` (`write_locked`)
 otherwise. `--dry-run` prints the match count and the intended change without

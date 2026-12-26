@@ -146,6 +146,10 @@ body when neither --body nor --file is given. --upload-local-images works as on
 		if err != nil {
 			return err
 		}
+		// With --attach, a blank body would replace the comment's text.
+		if err := refuseEmptyFlags(cmd, "body", "file"); err != nil {
+			return err
+		}
 		body := commentBody
 		if commentBodyFile != "" {
 			content, err := os.ReadFile(commentBodyFile)

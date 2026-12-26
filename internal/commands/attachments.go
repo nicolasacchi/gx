@@ -232,6 +232,9 @@ func (p *attachPlan) apply(c *client.Client, body string) (string, error) {
 	}
 	urls, err := uploadAssets(c, p.assets)
 	if err != nil {
+		if errors.Is(err, client.ErrDryRun) {
+			fmt.Fprintln(os.Stderr, "note: only the uploads are shown; the command then sends the body, and may send more")
+		}
 		return "", err
 	}
 	for _, a := range p.assets {
