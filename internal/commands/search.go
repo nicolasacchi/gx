@@ -24,7 +24,7 @@ var (
 func init() {
 	rootCmd.AddCommand(searchCmd)
 
-	searchCmd.Flags().StringSliceVar(&searchLabel, "label", nil, "Filter by labels")
+	listVar(searchCmd, &searchLabel, "label", "Filter by labels")
 	searchCmd.Flags().StringVar(&searchState, "state", "", "Filter by state: open, closed")
 	searchCmd.Flags().StringVar(&searchMilestone, "milestone", "", "Filter by milestone")
 	searchCmd.Flags().BoolVar(&fullFlag, "full", false, "Include the issue bodies in the JSON rows")
@@ -44,6 +44,10 @@ Examples:
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient()
 		if err != nil {
+			return err
+		}
+
+		if err := refuseEmptyFlags(cmd, "label"); err != nil {
 			return err
 		}
 

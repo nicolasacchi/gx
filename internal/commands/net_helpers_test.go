@@ -21,24 +21,24 @@ func captureStderr(fn func()) string {
 	return string(b)
 }
 
-func TestSetFieldHelpers(t *testing.T) {
-	newMock(t)
-	c := tc()
-	f := testFields()
-	if err := setFieldValue(c, "PROJ_1", "ITEM_1", f, "Status", "Backlog"); err != nil {
-		t.Errorf("setFieldValue: %v", err)
+func TestSetFields(t *testing.T) {
+	writes := recordWrites(t, nil)
+	points := 5.0
+	resolved, err := boardFields{
+		Status:    "Backlog",
+		Points:    &points,
+		Iteration: "Sprint 1",
+		Fields:    []string{"External Key", "Target date"},
+		Values:    []string{"ABC-1", "2026-06-01"},
+	}.resolve(testFields())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := setNumberField(c, "PROJ_1", "ITEM_1", f, "Story Points", 5); err != nil {
-		t.Errorf("setNumberField: %v", err)
+	if err := setFields(tc(), "PROJ_1", "ITEM_1", resolved); err != nil {
+		t.Fatal(err)
 	}
-	if err := setTextField(c, "PROJ_1", "ITEM_1", f, "External Key", "ABC-1"); err != nil {
-		t.Errorf("setTextField: %v", err)
-	}
-	if err := setDateField(c, "PROJ_1", "ITEM_1", f, "Target date", "2026-06-01"); err != nil {
-		t.Errorf("setDateField: %v", err)
-	}
-	if err := setIterationField(c, "PROJ_1", "ITEM_1", f, "Sprint 1"); err != nil {
-		t.Errorf("setIterationField: %v", err)
+	if len(*writes) != 5 {
+		t.Errorf("sent %d writes, want 5: %v", len(*writes), *writes)
 	}
 }
 
@@ -91,7 +91,15 @@ func TestAddToBoardAndSet(t *testing.T) {
 	if !bf.any() {
 		t.Fatal("boardFields.any() should be true")
 	}
-	if err := addToBoardAndSet(tc(), 3, 123, bf); err != nil {
+	fields, err := getProjectFields(tc(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes, err := bf.resolve(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := addToBoardAndSet(tc(), "PROJ_1", "ISSUE_1", writes); err != nil {
 		t.Errorf("addToBoardAndSet: %v", err)
 	}
 }

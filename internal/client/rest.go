@@ -419,6 +419,7 @@ func (c *Client) dryRunStop(method, target string, body []byte) error {
 	if len(body) > 0 {
 		fmt.Fprintf(os.Stderr, "  body: %s\n", body)
 	}
+	fmt.Fprintln(os.Stderr, "note: only the first write is shown; the command may send more")
 	return ErrDryRun
 }
 

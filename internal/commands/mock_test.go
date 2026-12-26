@@ -209,7 +209,12 @@ func resetFlags() {
 // calls in one process, so a test passing --body would otherwise make a later
 // test's cmd.Flags().Changed("body") true.
 func clearChanged(c *cobra.Command) {
-	c.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
+	c.Flags().VisitAll(func(f *pflag.Flag) {
+		f.Changed = false
+		if v, ok := f.Value.(*listValue); ok {
+			v.blank = false
+		}
+	})
 	c.PersistentFlags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
 	for _, sub := range c.Commands() {
 		clearChanged(sub)

@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/url"
@@ -68,7 +69,7 @@ func init() {
 	issuesCmd.AddCommand(issuesUnlockCmd)
 
 	issuesListCmd.Flags().StringVar(&issueState, "state", "open", "Filter by state: open, closed, all")
-	issuesListCmd.Flags().StringSliceVar(&issueLabel, "label", nil, "Filter by labels")
+	listVar(issuesListCmd, &issueLabel, "label", "Filter by labels")
 	issuesListCmd.Flags().StringVar(&issueMilestone, "milestone", "", "Filter by milestone title or number, \"none\" or \"*\" (any)")
 	issuesListCmd.Flags().StringVar(&issueAssignee, "assignee", "", "Filter by assignee")
 	issuesListCmd.Flags().BoolVar(&fullFlag, "full", false, "Include the issue bodies in the JSON rows")
@@ -76,9 +77,9 @@ func init() {
 	issuesCreateCmd.Flags().StringVar(&issueTitle, "title", "", "Issue title (required)")
 	issuesCreateCmd.Flags().StringVar(&issueBody, "body", "", "Issue body")
 	issuesCreateCmd.Flags().StringVar(&issueBodyFile, "body-file", "", "Read body from file")
-	issuesCreateCmd.Flags().StringSliceVar(&issueLabel, "label", nil, "Labels")
+	listVar(issuesCreateCmd, &issueLabel, "label", "Labels")
 	issuesCreateCmd.Flags().StringVar(&issueMilestone, "milestone", "", "Milestone title")
-	issuesCreateCmd.Flags().StringSliceVar(&issueAssignees, "assignee", nil, "Assignee login(s); repeatable or comma-separated")
+	listVar(issuesCreateCmd, &issueAssignees, "assignee", "Assignee login(s); repeatable or comma-separated")
 	issuesCreateCmd.Flags().StringVar(&issueType, "type", "", "Issue type name (e.g. Task, Bug, Feature)")
 	issuesCreateCmd.Flags().IntVar(&issueParent, "parent", 0, "Parent issue number (creates as sub-issue)")
 	issuesCreateCmd.Flags().IntVar(&createProjectNum, "project-number", 0, "Add the new issue to this project board")
@@ -97,11 +98,11 @@ func init() {
 	issuesEditCmd.Flags().StringVar(&issueMilestone, "milestone", "", "Set milestone by title")
 	issuesEditCmd.Flags().BoolVar(&issueRemoveMilestone, "remove-milestone", false, "Clear the milestone")
 	issuesEditCmd.Flags().StringVar(&issueEditState, "state", "", "Set state: open or closed")
-	issuesEditCmd.Flags().StringSliceVar(&issueAssignees, "assignee", nil, "Replace assignees with this set; repeatable or comma-separated")
-	issuesEditCmd.Flags().StringSliceVar(&issueAddAssignee, "add-assignee", nil, "Add assignees; repeatable")
-	issuesEditCmd.Flags().StringSliceVar(&issueRemAssignee, "remove-assignee", nil, "Remove assignees; repeatable")
-	issuesEditCmd.Flags().StringSliceVar(&issueAddLabel, "add-label", nil, "Add labels")
-	issuesEditCmd.Flags().StringSliceVar(&issueRemLabel, "remove-label", nil, "Remove labels")
+	listVar(issuesEditCmd, &issueAssignees, "assignee", "Replace assignees with this set; repeatable or comma-separated")
+	listVar(issuesEditCmd, &issueAddAssignee, "add-assignee", "Add assignees; repeatable")
+	listVar(issuesEditCmd, &issueRemAssignee, "remove-assignee", "Remove assignees; repeatable")
+	listVar(issuesEditCmd, &issueAddLabel, "add-label", "Add labels")
+	listVar(issuesEditCmd, &issueRemLabel, "remove-label", "Remove labels")
 
 	issuesCloseCmd.Flags().StringVar(&issueCloseReason, "reason", "", "Close reason: completed, not_planned, duplicate")
 
@@ -127,6 +128,10 @@ var issuesListCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := getClient()
 		if err != nil {
+			return err
+		}
+
+		if err := refuseEmptyFlags(cmd, "label"); err != nil {
 			return err
 		}
 
@@ -211,7 +216,7 @@ Examples:
 		}
 		// An empty value would be ignored, or fail only while the board is
 		// updated: the issue would exist without what was asked for.
-		if err := refuseEmptyFlags(cmd, "type", "milestone", "label", "assignee", "status", "priority", "iteration"); err != nil {
+		if err := refuseEmptyFlags(cmd, "type", "milestone", "label", "assignee", "status", "priority", "iteration", "field", "value"); err != nil {
 			return err
 		}
 		if math.IsNaN(createPoints) || math.IsInf(createPoints, 0) {
@@ -257,6 +262,38 @@ Examples:
 			fields["milestone"] = milestoneNum
 		}
 
+		// Look up everything the later steps need before the first write: a
+		// wrong name must not leave an issue half set up.
+		var parentID, projectID string
+		var writes []fieldWrite
+		if issueParent > 0 {
+			if parentID, err = c.IssueNodeID(context.Background(), issueParent); err != nil {
+				return fmt.Errorf("resolve parent #%d: %w", issueParent, err)
+			}
+		}
+		if createProjectNum > 0 {
+			if projectID, err = c.ProjectNodeID(context.Background(), createProjectNum); err != nil {
+				return err
+			}
+			bf := boardFields{
+				Status:    createStatus,
+				Priority:  createPriority,
+				Points:    changedFloat(cmd, "points", createPoints),
+				Iteration: createIteration,
+				Fields:    itemsFields,
+				Values:    itemsValues,
+			}
+			if bf.any() {
+				projectFields, err := getProjectFields(c, createProjectNum)
+				if err != nil {
+					return err
+				}
+				if writes, err = bf.resolve(projectFields); err != nil {
+					return err
+				}
+			}
+		}
+
 		if body, err = plan.apply(c, body); err != nil {
 			return err
 		}
@@ -276,40 +313,26 @@ Examples:
 		}
 		_ = json.Unmarshal(data, &created)
 
-		// If --parent specified, link as sub-issue via GraphQL
-		if issueParent > 0 && created.Number > 0 {
-			parentID, err := c.IssueNodeID(context.Background(), issueParent)
+		var failed []error
+		if parentID != "" || projectID != "" {
+			issueID, err := c.IssueNodeID(context.Background(), created.Number)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "warning: issue created (#%d) but failed to link as sub-issue: %s\n", created.Number, err)
-			} else {
-				childID, err := c.IssueNodeID(context.Background(), created.Number)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "warning: issue created (#%d) but failed to get node ID: %s\n", created.Number, err)
-				} else {
-					query := fmt.Sprintf(`mutation { addSubIssue(input: {issueId: %q, subIssueId: %q}) { issue { id } } }`, parentID, childID)
-					if _, err := c.GraphQL(context.Background(), query, nil); err != nil {
-						fmt.Fprintf(os.Stderr, "warning: issue created (#%d) but failed to link as sub-issue: %s\n", created.Number, err)
-					} else if !quietFlag {
-						fmt.Fprintf(os.Stderr, "linked as sub-issue of #%d\n", issueParent)
-					}
+				failed = append(failed, err)
+			}
+			if err == nil && parentID != "" {
+				query := fmt.Sprintf(`mutation { addSubIssue(input: {issueId: %q, subIssueId: %q}) { issue { id } } }`, parentID, issueID)
+				if _, err := c.GraphQL(context.Background(), query, nil); err != nil {
+					failed = append(failed, fmt.Errorf("link as sub-issue of #%d: %w", issueParent, err))
+				} else if !quietFlag {
+					fmt.Fprintf(os.Stderr, "linked as sub-issue of #%d\n", issueParent)
 				}
 			}
-		}
-
-		// If --project-number specified, add to the board and apply any board fields.
-		if createProjectNum > 0 && created.Number > 0 {
-			bf := boardFields{
-				Status:    createStatus,
-				Priority:  createPriority,
-				Points:    changedFloat(cmd, "points", createPoints),
-				Iteration: createIteration,
-				Fields:    itemsFields,
-				Values:    itemsValues,
-			}
-			if err := addToBoardAndSet(c, createProjectNum, created.Number, bf); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: issue created (#%d) but board update failed: %s\n", created.Number, err)
-			} else if !quietFlag {
-				fmt.Fprintf(os.Stderr, "added #%d to project %d\n", created.Number, createProjectNum)
+			if err == nil && projectID != "" {
+				if err := addToBoardAndSet(c, projectID, issueID, writes); err != nil {
+					failed = append(failed, fmt.Errorf("project %d: %w", createProjectNum, err))
+				} else if !quietFlag {
+					fmt.Fprintf(os.Stderr, "added #%d to project %d\n", created.Number, createProjectNum)
+				}
 			}
 		}
 
@@ -321,10 +344,13 @@ Examples:
 		}
 
 		if flat := flattenIssue(data); flat != nil {
-			out, _ := json.Marshal(flat)
-			return printData("", out)
+			data, _ = json.Marshal(flat)
 		}
-		return printData("", data)
+		err = printData("", data)
+		if len(failed) > 0 {
+			return fmt.Errorf("issue #%d was created (%s), but a later step failed: %w", created.Number, created.HTMLURL, errors.Join(failed...))
+		}
+		return err
 	},
 }
 
@@ -348,7 +374,7 @@ Examples:
 			return err
 		}
 
-		if err := refuseEmptyFlags(cmd, "title", "body-file", "type", "milestone", "state",
+		if err := refuseEmptyFlags(cmd, "title", "body", "body-file", "type", "milestone", "state",
 			"assignee", "add-assignee", "remove-assignee", "add-label", "remove-label"); err != nil {
 			return err
 		}

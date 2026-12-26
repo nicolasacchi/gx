@@ -27,13 +27,13 @@ func init() {
 	bulkCmd.AddCommand(bulkEditCmd)
 	bulkCmd.AddCommand(bulkCloseCmd)
 
-	bulkEditCmd.Flags().StringSliceVar(&bulkLabel, "label", nil, "Filter by labels")
+	listVar(bulkEditCmd, &bulkLabel, "label", "Filter by labels")
 	bulkEditCmd.Flags().StringVar(&bulkMilestone, "milestone", "", "Filter by milestone")
-	bulkEditCmd.Flags().StringSliceVar(&bulkAddLabels, "add-label", nil, "Label(s) to add to all matching issues")
-	bulkEditCmd.Flags().StringSliceVar(&bulkRemLabels, "remove-label", nil, "Label(s) to remove from all matching issues")
+	listVar(bulkEditCmd, &bulkAddLabels, "add-label", "Label(s) to add to all matching issues")
+	listVar(bulkEditCmd, &bulkRemLabels, "remove-label", "Label(s) to remove from all matching issues")
 	bulkEditCmd.Flags().StringVar(&bulkSetMilestone, "set-milestone", "", "Set milestone (by title) on all matching issues")
 
-	bulkCloseCmd.Flags().StringSliceVar(&bulkLabel, "label", nil, "Filter by labels")
+	listVar(bulkCloseCmd, &bulkLabel, "label", "Filter by labels")
 	bulkCloseCmd.Flags().StringVar(&bulkMilestone, "milestone", "", "Filter by milestone")
 	bulkCloseCmd.Flags().StringVar(&bulkReason, "reason", "", "Close reason: completed, not_planned, duplicate")
 }
@@ -57,7 +57,7 @@ Examples:
 		if err != nil {
 			return err
 		}
-		if err := refuseEmptyFlags(cmd, "add-label", "remove-label", "set-milestone"); err != nil {
+		if err := refuseEmptyFlags(cmd, "label", "milestone", "add-label", "remove-label", "set-milestone"); err != nil {
 			return err
 		}
 		if len(bulkAddLabels) == 0 && len(bulkRemLabels) == 0 && bulkSetMilestone == "" {
@@ -65,8 +65,6 @@ Examples:
 		}
 		// Refuse an unscoped bulk edit: an empty filter resolves to the first 100
 		// open issues, so a stray invocation would rewrite live tickets en masse.
-		// Normalize first so a degenerate selector (--label " " or --label ",",
-		// which parse to a non-empty slice of blanks) can't slip past len().
 		bulkLabel = nonBlankLabels(bulkLabel)
 		bulkMilestone = strings.TrimSpace(bulkMilestone)
 		if len(bulkLabel) == 0 && bulkMilestone == "" {
@@ -140,6 +138,9 @@ Examples:
 		if err != nil {
 			return err
 		}
+		if err := refuseEmptyFlags(cmd, "label", "milestone"); err != nil {
+			return err
+		}
 		reason, err := closeReason(bulkReason)
 		if err != nil {
 			return err
@@ -147,8 +148,6 @@ Examples:
 		// Refuse an unscoped bulk close: with no filter, fetchFilteredIssues
 		// resolves to the first 100 open issues, so a stray `gx bulk close`
 		// would silently close up to 100 live tickets.
-		// Normalize first so a degenerate selector (--label " " or --label ",",
-		// which parse to a non-empty slice of blanks) can't slip past len().
 		bulkLabel = nonBlankLabels(bulkLabel)
 		bulkMilestone = strings.TrimSpace(bulkMilestone)
 		if len(bulkLabel) == 0 && bulkMilestone == "" {
